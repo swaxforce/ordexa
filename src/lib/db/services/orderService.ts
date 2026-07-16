@@ -1171,9 +1171,9 @@ export async function updateMonthlyRevenue(cafeId: string, orderAmount: number):
     const month = now.getMonth() + 1; // 1-12
 
     // Check if monthly record exists
-    let existingRecord;
+    let existingRecord: any = null;
     try {
-      existingRecord = await executeQuery(
+      existingRecord = await executeQuery<any>(
         supabase
           .from('monthly_revenue')
           .select('*')
@@ -1243,7 +1243,7 @@ export async function archiveOrderToHistory(orderId: string, status: string, pay
     const supabase = createClient();
 
     // Fetch order with items
-    const order = await executeQuery(
+    const order = await executeQuery<any>(
       supabase
         .from('orders')
         .select(`
@@ -1257,6 +1257,10 @@ export async function archiveOrderToHistory(orderId: string, status: string, pay
         .is('deleted_at', null)
         .single()
     );
+
+    if (!order) {
+      throw new Error('Order not found');
+    }
 
     // Create history record
     const historyData = {

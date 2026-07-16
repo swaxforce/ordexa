@@ -45,7 +45,7 @@ export async function getPublicTablesByCafe(cafeId: string): Promise<ServiceResu
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<TablePublicSelect[]>(
       supabase
         .from('tables')
         .select('id, table_number, name, capacity, location')
@@ -53,10 +53,10 @@ export async function getPublicTablesByCafe(cafeId: string): Promise<ServiceResu
         .eq('is_active', true)
         .is('deleted_at', null)
         .order('table_number', { ascending: true })
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: false }) as any
     );
 
-    return { ok: true, data: data as TablePublicSelect[] };
+    return { ok: true, data: data || [] };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -88,16 +88,16 @@ export async function getTablesByCafe(cafeId: string): Promise<ServiceResult<Tab
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<TableAdminSelect[]>(
       supabase
         .from('tables')
         .select('id, table_number, name, qr_code, capacity, is_active, location, deleted_at, created_at, updated_at')
         .eq('cafe_id', cafeId)
         .order('table_number', { ascending: true })
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: false }) as any
     );
 
-    return { ok: true, data: data as TableAdminSelect[] };
+    return { ok: true, data: data || [] };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -142,7 +142,7 @@ export async function getPublicTableByIdForCafe(cafeId: string, tableId: string)
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<TablePublicSelect | null>(
       supabase
         .from('tables')
         .select('id, table_number, name, capacity, location')
@@ -150,10 +150,14 @@ export async function getPublicTableByIdForCafe(cafeId: string, tableId: string)
         .eq('id', tableId)
         .eq('is_active', true)
         .is('deleted_at', null)
-        .single()
+        .single() as any
     );
 
-    return { ok: true, data: data as TablePublicSelect };
+    if (!data) {
+      throw new Error('Table not found');
+    }
+
+    return { ok: true, data };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -200,7 +204,7 @@ export async function createTableForCafe(cafeId: string, input: unknown): Promis
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<TableAdminSelect | null>(
       supabase
         .from('tables')
         .insert({
@@ -213,10 +217,14 @@ export async function createTableForCafe(cafeId: string, input: unknown): Promis
           location: validatedInput.location,
         } as Database['public']['Tables']['tables']['Insert'])
         .select('id, table_number, name, qr_code, capacity, is_active, location, deleted_at, created_at, updated_at')
-        .single()
+        .single() as any
     );
 
-    return { ok: true, data: data as TableAdminSelect };
+    if (!data) {
+      throw new Error('Table creation returned null');
+    }
+
+    return { ok: true, data };
   } catch (error) {
     // Handle unique constraint violation
     if (error instanceof Error && (error as any).code === '23505') {
@@ -294,7 +302,7 @@ export async function updateTableForCafe(cafeId: string, tableId: string, input:
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<TableAdminSelect | null>(
       supabase
         .from('tables')
         .update(validatedInput as Database['public']['Tables']['tables']['Update'])
@@ -302,10 +310,14 @@ export async function updateTableForCafe(cafeId: string, tableId: string, input:
         .eq('id', tableId)
         .is('deleted_at', null)
         .select('id, table_number, name, qr_code, capacity, is_active, location, deleted_at, created_at, updated_at')
-        .single()
+        .single() as any
     );
 
-    return { ok: true, data: data as TableAdminSelect };
+    if (!data) {
+      throw new Error('Table update returned null');
+    }
+
+    return { ok: true, data };
   } catch (error) {
     // Handle unique constraint violation
     if (error instanceof Error && (error as any).code === '23505') {

@@ -1,11 +1,8 @@
-import { createClient } from '@supabase/ssr';
+import { createClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
 
 export async function GET() {
-  const supabase = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://dtvtblabfluxhezfncnr.supabase.co',
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_NWIxm2BEfYDXGvBY2MK6xg_f2gv-6Ik'
-  );
+  const supabase = createClient();
 
   const { data, error } = await supabase
     .from('cafes')

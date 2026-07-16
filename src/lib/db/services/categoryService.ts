@@ -99,7 +99,7 @@ export async function getCategoriesByCafe(cafeId: string): Promise<ServiceResult
     const supabase = createClient();
 
     // Check if cafe is paid
-    const cafe = await executeQuery(
+    const cafe = await executeQuery<any>(
       supabase
         .from('cafes')
         .select('is_paid')
@@ -107,7 +107,7 @@ export async function getCategoriesByCafe(cafeId: string): Promise<ServiceResult
         .single()
     );
 
-    if (!cafe.is_paid) {
+    if (!cafe || !cafe.is_paid) {
       const error: ServiceError = {
         code: 'PAYMENT_REQUIRED',
         message: 'Lütfen ödeme yapın',
@@ -171,7 +171,7 @@ export async function createCategoryForCafe(cafeId: string, input: unknown): Pro
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<CategoryAdminSelect | null>(
       supabase
         .from('categories')
         .insert({
@@ -184,10 +184,14 @@ export async function createCategoryForCafe(cafeId: string, input: unknown): Pro
           is_active: validatedInput.is_active,
         } as Database['public']['Tables']['categories']['Insert'])
         .select('id, name, description, icon, color, sort_order, is_active, deleted_at, created_at, updated_at')
-        .single()
+        .single() as any
     );
 
-    return { ok: true, data: data as CategoryAdminSelect };
+    if (!data) {
+      throw new Error('Category creation failed');
+    }
+
+    return { ok: true, data };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -233,17 +237,21 @@ export async function updateCategoryForCafe(cafeId: string, categoryId: string, 
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<CategoryAdminSelect | null>(
       supabase
         .from('categories')
         .update(input as Database['public']['Tables']['categories']['Update'])
         .eq('cafe_id', cafeId)
         .eq('id', categoryId)
         .select('id, name, description, icon, color, sort_order, is_active, deleted_at, created_at, updated_at')
-        .single()
+        .single() as any
     );
 
-    return { ok: true, data: data as CategoryAdminSelect };
+    if (!data) {
+      throw new Error('Category update failed');
+    }
+
+    return { ok: true, data };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',

@@ -12,8 +12,6 @@ export const createClient = () => {
     throw new Error('NEXT_PUBLIC_SUPABASE_ANON_KEY is missing. Please define it in your environment variables (e.g. .env.local).')
   }
   
-  console.log('Supabase Key exists:', !!supabaseAnonKey)
-  
   return createBrowserClient<Database>(
     supabaseUrl,
     supabaseAnonKey

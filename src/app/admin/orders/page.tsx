@@ -53,41 +53,41 @@ function AdminOrdersContent() {
   const [selectedOrders, setSelectedOrders] = useState<Set<string>>(new Set());
   const [isDeletingBulk, setIsDeletingBulk] = useState(false);
 
-  useEffect(() => {
-    async function fetchData() {
-      if (!cafeId) {
-        setLoading(false);
-        setError("Kafe bilgisi bulunamadı");
-        return;
-      }
-
-      setLoading(true);
-      
-      const [ordersResult, tablesResult, ratingResult] = await Promise.all([
-        getOrdersByCafe(cafeId),
-        getTablesByCafe(cafeId),
-        getAverageRating(cafeId),
-      ]);
-      
-      if (ordersResult.ok) {
-        setOrders(ordersResult.data);
-      } else {
-        setError(`${ordersResult.error.message}`);
-      }
-      
-      if (tablesResult.ok) {
-        setTables(tablesResult.data);
-      }
-      
-      if (ratingResult.ok) {
-        setAverageRating(ratingResult.data);
-      }
-      
+  const fetchData = React.useCallback(async () => {
+    if (!cafeId) {
       setLoading(false);
+      setError("Kafe bilgisi bulunamadı");
+      return;
     }
 
-    fetchData();
+    setLoading(true);
+
+    const [ordersResult, tablesResult, ratingResult] = await Promise.all([
+      getOrdersByCafe(cafeId),
+      getTablesByCafe(cafeId),
+      getAverageRating(cafeId),
+    ]);
+
+    if (ordersResult.ok) {
+      setOrders(ordersResult.data);
+    } else {
+      setError(`${ordersResult.error.message}`);
+    }
+
+    if (tablesResult.ok) {
+      setTables(tablesResult.data);
+    }
+
+    if (ratingResult.ok) {
+      setAverageRating(ratingResult.data);
+    }
+
+    setLoading(false);
   }, [cafeId]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   // Fetch order history when tab changes to history
   useEffect(() => {

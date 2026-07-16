@@ -68,93 +68,98 @@ function AdminTablesContent() {
     is_active: true,
   });
 
-  useEffect(() => {
-    async function fetchData() {
-      setLoading(true);
-      
-      // Hard coded cafe fetch with fallback mechanism - BYPASS auth session if missing
-      const supabase = createClient();
-      let targetCafeId: string | null = cafeId || null;
-      
-      // Try to get from auth session first
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (sessionData?.session?.user) {
-        // 1. Önce profili dene
-        let { data: profile } = await supabase.from('profiles').select('cafe_id').eq('id', sessionData.session.user.id).single();
-        if (profile?.cafe_id) {
-          targetCafeId = profile.cafe_id;
-        }
-      }
+  const [activeCafeId, setActiveCafeId] = useState<string | null>(null);
 
-      // 2. O da yoksa veritabanındaki EN ÜSTTEKİ KAFEYİ getir (Sistem kesinlikle kilitlenmesin!)
-      if (!targetCafeId) {
-        const { data: anyCafe } = await supabase.from('cafes').select('id, slug').limit(1);
-        if (anyCafe && anyCafe.length > 0) {
-          targetCafeId = anyCafe[0].id;
-          setCafeSlug(anyCafe[0].slug);
-          localStorage.setItem('cafeSlug', anyCafe[0].slug);
-        }
+  const fetchData = React.useCallback(async () => {
+    setLoading(true);
+
+    // Hard coded cafe fetch with fallback mechanism - BYPASS auth session if missing
+    const supabase = createClient();
+    let targetCafeId: string | null = cafeId || null;
+
+    // Try to get from auth session first
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData?.session?.user) {
+      // 1. Önce profili dene
+      let { data: profile } = await supabase.from('profiles').select('cafe_id').eq('id', sessionData.session.user.id).single();
+      if (profile?.cafe_id) {
+        targetCafeId = profile.cafe_id;
       }
-      
-      if (!targetCafeId) {
-        setLoading(false);
-        return;
-      }
-      
-      const [tablesResult, allTablesResult] = await Promise.all([
-        getTablesWithOccupancyByCafe(targetCafeId),
-        getTablesByCafe(targetCafeId),
-      ]);
-      
-      if (tablesResult.ok) {
-        // Fetch order amounts for occupied tables
-        const tablesWithAmounts = await Promise.all(
-          tablesResult.data.map(async (table) => {
-            if (table.is_occupied) {
-              const ordersResult = await getTableOpenOrdersByCafe(targetCafeId, table.id);
-              if (ordersResult.ok && ordersResult.data.length > 0) {
-                const totalAmount = ordersResult.data.reduce((sum, order) => sum + order.final_amount, 0);
-                return { ...table, current_amount: totalAmount };
-              }
-            }
-            return table;
-          })
-        );
-        setTables(tablesWithAmounts);
-      }
-      
-      if (allTablesResult.ok) {
-        setAllTables(allTablesResult.data);
-      }
-      
-      setLoading(false);
     }
 
-    fetchData();
+    // 2. O da yoksa veritabanındaki EN ÜSTTEKİ KAFEYİ getir (Sistem kesinlikle kilitlenmesin!)
+    if (!targetCafeId) {
+      const { data: anyCafe } = await supabase.from('cafes').select('id, slug').limit(1);
+      if (anyCafe && anyCafe.length > 0) {
+        targetCafeId = anyCafe[0].id;
+        setCafeSlug(anyCafe[0].slug);
+        localStorage.setItem('cafeSlug', anyCafe[0].slug);
+      }
+    }
 
-    // Setup realtime subscriptions
-    if (targetCafeId) {
+    if (!targetCafeId) {
+      setLoading(false);
+      return;
+    }
+
+    setActiveCafeId(targetCafeId);
+
+    const [tablesResult, allTablesResult] = await Promise.all([
+      getTablesWithOccupancyByCafe(targetCafeId),
+      getTablesByCafe(targetCafeId),
+    ]);
+
+    if (tablesResult.ok) {
+      // Fetch order amounts for occupied tables
+      const tablesWithAmounts = await Promise.all(
+        tablesResult.data.map(async (table) => {
+          if (table.is_occupied) {
+            const ordersResult = await getTableOpenOrdersByCafe(targetCafeId!, table.id);
+            if (ordersResult.ok && ordersResult.data.length > 0) {
+              const totalAmount = ordersResult.data.reduce((sum, order) => sum + order.final_amount, 0);
+              return { ...table, current_amount: totalAmount };
+            }
+          }
+          return table;
+        })
+      );
+      setTables(tablesWithAmounts);
+    }
+
+    if (allTablesResult.ok) {
+      setAllTables(allTablesResult.data);
+    }
+
+    setLoading(false);
+  }, [cafeId]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  useEffect(() => {
+    if (activeCafeId) {
       const supabase = createClient();
       
       // Subscribe to orders for table occupancy updates
       const ordersChannel = supabase
-        .channel(`orders-tables-${targetCafeId}`)
+        .channel(`orders-tables-${activeCafeId}`)
         .on(
           'postgres_changes',
           {
             event: '*',
             schema: 'public',
             table: 'orders',
-            filter: `cafe_id=eq.${targetCafeId}`,
+            filter: `cafe_id=eq.${activeCafeId}`,
           },
           (payload) => {
             console.log('Order change (tables):', payload);
             // Refresh tables with occupancy on order changes
-            getTablesWithOccupancyByCafe(targetCafeId).then(result => {
+            getTablesWithOccupancyByCafe(activeCafeId).then(result => {
               if (result.ok) {
                 const tablesWithAmounts = result.data.map(async (table) => {
                   if (table.is_occupied) {
-                    const ordersResult = await getTableOpenOrdersByCafe(targetCafeId, table.id);
+                    const ordersResult = await getTableOpenOrdersByCafe(activeCafeId, table.id);
                     if (ordersResult.ok && ordersResult.data.length > 0) {
                       const totalAmount = ordersResult.data.reduce((sum, order) => sum + order.final_amount, 0);
                       return { ...table, current_amount: totalAmount };
@@ -171,14 +176,14 @@ function AdminTablesContent() {
 
       // Subscribe to service calls
       const serviceCallsChannel = supabase
-        .channel(`service_calls-tables-${targetCafeId}`)
+        .channel(`service_calls-tables-${activeCafeId}`)
         .on(
           'postgres_changes',
           {
             event: '*',
             schema: 'public',
             table: 'service_calls',
-            filter: `cafe_id=eq.${targetCafeId}`,
+            filter: `cafe_id=eq.${activeCafeId}`,
           },
           (payload) => {
             console.log('Service call change (tables):', payload);
@@ -192,7 +197,7 @@ function AdminTablesContent() {
         serviceCallsChannel.unsubscribe();
       };
     }
-  }, [cafeId]);
+  }, [activeCafeId]);
 
   const handleTableSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -11,9 +11,9 @@ async function ensureAdminProfile(cafeId: string, email = 'admin@admin.com', pas
   
   try {
     // Check if admin profile already exists for this cafe
-    let existingProfile;
+    let existingProfile: { id: string } | null = null;
     try {
-      existingProfile = await executeQuery(
+      existingProfile = await executeQuery<{ id: string }>(
         supabase
           .from('profiles')
           .select('id')
@@ -35,7 +35,7 @@ async function ensureAdminProfile(cafeId: string, email = 'admin@admin.com', pas
     }
 
     // Create admin profile using the custom authentication system
-    const newProfile = await executeQuery(
+    const newProfile = await executeQuery<any>(
       supabase
         .from('profiles')
         .insert({
@@ -51,6 +51,10 @@ async function ensureAdminProfile(cafeId: string, email = 'admin@admin.com', pas
         .select()
         .single()
     );
+
+    if (!newProfile) {
+      throw new Error('Profile creation failed');
+    }
 
     // Update cafe initial_password to match admin password
     await executeQuery(

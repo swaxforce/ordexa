@@ -112,20 +112,38 @@ export async function getProductsByCafeForAdmin(cafeId: string): Promise<Service
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<any[]>(
       supabase
         .from('products')
-        .select('id, name, description, price, image_url, category_id, is_available, is_featured, sort_order, created_at, updated_at, icon, stock')
+        .select('id, name, description, price, image_url, category_id, is_available, is_featured, sort_order, created_at, updated_at, icon, stock, department, stock_quantity, min_stock_threshold')
         .eq('cafe_id', cafeId)
         .order('sort_order', { ascending: true })
     );
 
     // Add fallback icons for products without icons
     const productsWithIcons = data.map(product => {
-      if (!product.icon || product.icon.trim() === '') {
-        return { ...product, icon: predictIconFallback(product.name) };
+      let icon = product.icon;
+      if (!icon || icon.trim() === '') {
+        icon = predictIconFallback(product.name);
       }
-      return product;
+      return {
+        id: product.id,
+        name: product.name,
+        description: product.description,
+        price: product.price,
+        image_url: product.image_url,
+        category_id: product.category_id,
+        is_available: product.is_available,
+        is_featured: product.is_featured,
+        sort_order: product.sort_order,
+        created_at: product.created_at,
+        updated_at: product.updated_at,
+        icon: icon,
+        stock: product.stock,
+        department: product.department || null,
+        stock_quantity: product.stock_quantity || null,
+        min_stock_threshold: product.min_stock_threshold || null
+      };
     });
 
     return { ok: true, data: productsWithIcons };
@@ -261,7 +279,7 @@ export async function createProduct(input: CreateProductInput): Promise<ServiceR
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<any>(
       supabase
         .from('products')
         .insert({
@@ -277,11 +295,34 @@ export async function createProduct(input: CreateProductInput): Promise<ServiceR
           stock: input.stock !== undefined ? input.stock : null,
           icon: input.icon || '🍽️',
         } as Database['public']['Tables']['products']['Insert'])
-        .select('id, name, description, price, image_url, category_id, is_available, is_featured, sort_order, created_at, updated_at, icon, stock')
-        .single()
+        .select('id, name, description, price, image_url, category_id, is_available, is_featured, sort_order, created_at, updated_at, icon, stock, department, stock_quantity, min_stock_threshold')
+        .single() as any
     );
 
-    return { ok: true, data: data as ProductAdminSelect };
+    if (!data) {
+      throw new Error('Product creation returned null');
+    }
+
+    const result: ProductAdminSelect = {
+      id: data.id,
+      name: data.name,
+      description: data.description,
+      price: data.price,
+      image_url: data.image_url,
+      category_id: data.category_id,
+      is_available: data.is_available,
+      is_featured: data.is_featured,
+      sort_order: data.sort_order,
+      created_at: data.created_at,
+      updated_at: data.updated_at,
+      icon: data.icon,
+      stock: data.stock,
+      department: data.department || null,
+      stock_quantity: data.stock_quantity || null,
+      min_stock_threshold: data.min_stock_threshold || null
+    };
+
+    return { ok: true, data: result };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -315,16 +356,39 @@ export async function updateProduct(cafeId: string, productId: string, input: Up
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<any>(
       supabase
         .from('products')
         .update(input as Database['public']['Tables']['products']['Update'])
         .eq('id', productId)
-        .select('id, name, description, price, image_url, category_id, is_available, is_featured, sort_order, created_at, updated_at, icon, stock')
-        .single()
+        .select('id, name, description, price, image_url, category_id, is_available, is_featured, sort_order, created_at, updated_at, icon, stock, department, stock_quantity, min_stock_threshold')
+        .single() as any
     );
 
-    return { ok: true, data: data as ProductAdminSelect };
+    if (!data) {
+      throw new Error('Product update returned null');
+    }
+
+    const result: ProductAdminSelect = {
+      id: data.id,
+      name: data.name,
+      description: data.description,
+      price: data.price,
+      image_url: data.image_url,
+      category_id: data.category_id,
+      is_available: data.is_available,
+      is_featured: data.is_featured,
+      sort_order: data.sort_order,
+      created_at: data.created_at,
+      updated_at: data.updated_at,
+      icon: data.icon,
+      stock: data.stock,
+      department: data.department || null,
+      stock_quantity: data.stock_quantity || null,
+      min_stock_threshold: data.min_stock_threshold || null
+    };
+
+    return { ok: true, data: result };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',

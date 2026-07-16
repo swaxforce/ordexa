@@ -40,16 +40,20 @@ export async function getCafeBySlug(slug: string): Promise<ServiceResult<CafePub
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<CafePublicSelect | null>(
       supabase
         .from('cafes')
         .select('id, name, slug, description, address, phone, email, logo_url, cover_image_url, currency, tax_rate, show_tax, is_active, settings')
         .eq('slug', slug)
         .is('deleted_at', null)
-        .single()
+        .single() as any
     );
 
-    return { ok: true, data: data as CafePublicSelect };
+    if (!data) {
+      throw new Error('Cafe not found');
+    }
+
+    return { ok: true, data };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -80,16 +84,20 @@ export async function getCafeById(cafeId: string): Promise<ServiceResult<CafePub
   try {
     const supabase = createClient();
 
-    const data = await executeQuery(
+    const data = await executeQuery<CafePublicSelect | null>(
       supabase
         .from('cafes')
         .select('id, name, slug, description, address, phone, email, logo_url, cover_image_url, currency, tax_rate, show_tax, is_active, settings')
         .eq('id', cafeId)
         .is('deleted_at', null)
-        .single()
+        .single() as any
     );
 
-    return { ok: true, data: data as CafePublicSelect };
+    if (!data) {
+      throw new Error('Cafe not found');
+    }
+
+    return { ok: true, data };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -115,38 +123,42 @@ export async function getCafeByIdOrSlug(identifier: string): Promise<ServiceResu
     return { ok: false, error };
   }
 
+  // Check if identifier is a UUID format
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const isUUID = uuidRegex.test(identifier);
+
   try {
     const supabase = createClient();
 
-    // Check if identifier is a UUID format
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const isUUID = uuidRegex.test(identifier);
-
-    let data;
+    let data: CafePublicSelect | null = null;
 
     if (isUUID) {
       console.log('Querying cafe by UUID:', identifier);
-      data = await executeQuery(
+      data = await executeQuery<CafePublicSelect | null>(
         supabase
           .from('cafes')
           .select('id, name, slug, description, address, phone, email, logo_url, cover_image_url, currency, tax_rate, show_tax, is_active, settings')
           .eq('id', identifier)
           .is('deleted_at', null)
-          .single()
+          .single() as any
       );
     } else {
       console.log('Querying cafe by slug:', identifier);
-      data = await executeQuery(
+      data = await executeQuery<CafePublicSelect | null>(
         supabase
           .from('cafes')
           .select('id, name, slug, description, address, phone, email, logo_url, cover_image_url, currency, tax_rate, show_tax, is_active, settings')
           .eq('slug', identifier)
           .is('deleted_at', null)
-          .single()
+          .single() as any
       );
     }
 
-    return { ok: true, data: data as CafePublicSelect };
+    if (!data) {
+      throw new Error('Cafe not found');
+    }
+
+    return { ok: true, data };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -194,17 +206,21 @@ export async function updateCafe(cafeId: string, updates: {
 
     console.log('Updating cafe with ID:', cafeId, 'Updates:', updates);
 
-    const data = await executeQuery(
+    const data = await executeQuery<CafePublicSelect | null>(
       supabase
         .from('cafes')
         .update(updates)
         .eq('id', cafeId)
         .select('id, name, slug, description, address, phone, email, logo_url, cover_image_url, currency, tax_rate, show_tax, is_active, settings')
-        .single()
+        .single() as any
     );
 
+    if (!data) {
+      throw new Error('Cafe update returned null');
+    }
+
     console.log('Cafe updated successfully:', data);
-    return { ok: true, data: data as CafePublicSelect };
+    return { ok: true, data };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',
@@ -243,7 +259,7 @@ export async function getTableByCafeSlugAndTableNumber(cafeSlug: string, tableNu
   try {
     const supabase = createClient();
 
-    const cafeData = await executeQuery(
+    const cafeData = await executeQuery<any>(
       supabase
         .from('cafes')
         .select('id')
@@ -252,9 +268,13 @@ export async function getTableByCafeSlugAndTableNumber(cafeSlug: string, tableNu
         .single()
     );
 
+    if (!cafeData) {
+      throw new Error('Cafe not found');
+    }
+
     const cafeId = cafeData.id;
 
-    const tableData = await executeQuery(
+    const tableData = await executeQuery<any>(
       supabase
         .from('tables')
         .select('id, table_number, name, capacity, location, cafe_id')
@@ -265,7 +285,11 @@ export async function getTableByCafeSlugAndTableNumber(cafeSlug: string, tableNu
         .single()
     );
 
-    return { ok: true, data: tableData as { id: string; table_number: string; name: string | null; capacity: number | null; location: string | null; cafe_id: string } };
+    if (!tableData) {
+      throw new Error('Table not found');
+    }
+
+    return { ok: true, data: tableData };
   } catch (error) {
     const serviceError: ServiceError = {
       code: 'DATABASE_ERROR',

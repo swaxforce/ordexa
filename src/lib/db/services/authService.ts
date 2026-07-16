@@ -56,13 +56,21 @@ export async function login(input: LoginInput): Promise<ServiceResult<LoginResul
 
   // For cafe login, we need to find the cafe by slug (username)
   try {
-    const cafe = await executeQuery(
+    const cafe = await executeQuery<any>(
       supabase
         .from('cafes')
         .select('id, slug, initial_password, is_paid')
         .eq('slug', input.username)
         .single()
     );
+
+    if (!cafe) {
+      const serviceError: ServiceError = {
+        code: 'INVALID_CREDENTIALS',
+        message: 'Geçersiz kullanıcı adı veya şifre',
+      };
+      return { ok: false, error: serviceError };
+    }
 
     // Check if password matches initial password
     if (input.password !== cafe.initial_password) {
@@ -85,7 +93,7 @@ export async function login(input: LoginInput): Promise<ServiceResult<LoginResul
     // Find or create profile for this cafe
     let profile;
     try {
-      profile = await executeQuery(
+      profile = await executeQuery<any>(
         supabase
           .from('profiles')
           .select('*')
@@ -96,7 +104,7 @@ export async function login(input: LoginInput): Promise<ServiceResult<LoginResul
     } catch (error) {
       console.log('Profile not found, creating new profile');
       // Create profile if it doesn't exist
-      const newProfile = await executeQuery(
+      const newProfile = await executeQuery<any>(
         supabase
           .from('profiles')
           .insert({
@@ -111,6 +119,10 @@ export async function login(input: LoginInput): Promise<ServiceResult<LoginResul
           .single()
       );
 
+      if (!newProfile) {
+        throw new Error('New profile creation returned null');
+      }
+
       return {
         ok: true,
         data: {
@@ -122,6 +134,10 @@ export async function login(input: LoginInput): Promise<ServiceResult<LoginResul
           profileId: newProfile.id,
         },
       };
+    }
+
+    if (!profile) {
+      throw new Error('Profile not found');
     }
 
     return {
@@ -154,7 +170,7 @@ export async function changePassword(input: ChangePasswordInput): Promise<Servic
 
   try {
     // Get current profile
-    const profile = await executeQuery(
+    const profile = await executeQuery<any>(
       supabase
         .from('profiles')
         .select('*')
@@ -162,6 +178,14 @@ export async function changePassword(input: ChangePasswordInput): Promise<Servic
         .eq('role', 'admin')
         .single()
     );
+
+    if (!profile) {
+      const serviceError: ServiceError = {
+        code: 'NOT_FOUND',
+        message: 'Profil bulunamadı',
+      };
+      return { ok: false, error: serviceError };
+    }
 
     // Verify current password
     if (profile.password !== input.currentPassword) {
@@ -215,7 +239,7 @@ export async function getAllCafes(): Promise<ServiceResult<CafeRow[]>> {
   const supabase = createClient();
 
   try {
-    const data = await executeQuery(
+    const data = await executeQuery<CafeRow[]>(
       supabase
         .from('cafes')
         .select('*')
@@ -240,7 +264,7 @@ export async function createCafe(input: CreateCafeInput): Promise<ServiceResult<
   const supabase = createClient();
 
   try {
-    const data = await executeQuery(
+    const data = await executeQuery<CafeRow>(
       supabase
         .from('cafes')
         .insert({
@@ -301,7 +325,7 @@ export async function deleteCafe(cafeId: string): Promise<ServiceResult<void>> {
     await executeQuery(
       supabase
         .from('cafes')
-        .update({ deleted_at: new Date().toISOString() })
+        .update({ deleted_at: new Date().toISOString() } as any)
         .eq('id', cafeId)
         .select()
         .single()
@@ -325,7 +349,7 @@ export async function getCafeBySlug(slug: string): Promise<ServiceResult<CafeRow
   const supabase = createClient();
 
   try {
-    const data = await executeQuery(
+    const data = await executeQuery<CafeRow>(
       supabase
         .from('cafes')
         .select('*')
@@ -357,8 +381,8 @@ export async function createCafeAndLinkProfile(
   const supabase = createClient();
 
   try {
-    const data = await executeQuery(
-      supabase.rpc('create_cafe_and_link_profile', {
+    const data = await executeQuery<string>(
+      (supabase as any).rpc('create_cafe_and_link_profile', {
         p_user_id: userId,
         p_cafe_name: cafeName,
       })
