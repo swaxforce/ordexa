@@ -1,4 +1,4 @@
-# Adisyo - Kafe Adisyon ve QR Sipariş Sistemi
+# Ordexa - Kafe Adisyon ve QR Sipariş Sistemi
 
 Çok kiracılı (multi-tenant) kafe yönetim ve QR sipariş sistemi.
 
@@ -67,7 +67,7 @@ Tarayıcınızda [http://localhost:3000](http://localhost:3000) adresini açın.
 ## Proje Yapısı
 
 ```
-adisyo/
+ordexa/
 ├── src/
 │   ├── app/                 # Next.js App Router
 │   │   ├── layout.tsx       # Root layout
