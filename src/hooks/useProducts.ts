@@ -87,8 +87,5 @@ export function useProducts(cafeId: string, categoryId: string | null): UseProdu
 
 // Client-side only hook
 export function useProductsClient(cafeId: string, categoryId: string | null): UseProductsResult {
-  if (typeof window === 'undefined') {
-    return { products: [], loading: true, error: null };
-  }
   return useProducts(cafeId, categoryId);
 }

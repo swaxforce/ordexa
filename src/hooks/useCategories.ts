@@ -80,8 +80,5 @@ export function useCategories(cafeId: string): UseCategoriesResult {
 
 // Client-side only hook
 export function useCategoriesClient(cafeId: string): UseCategoriesResult {
-  if (typeof window === 'undefined') {
-    return { categories: [], loading: true, error: null };
-  }
   return useCategories(cafeId);
 }

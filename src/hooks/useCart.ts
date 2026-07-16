@@ -77,16 +77,5 @@ export function useCart(): UseCartResult {
 
 // Client-side only hook
 export function useCartClient(): UseCartResult {
-  if (typeof window === 'undefined') {
-    return {
-      cart: [],
-      addToCart: () => {},
-      removeFromCart: () => {},
-      updateQuantity: () => {},
-      clearCart: () => {},
-      cartTotal: 0,
-      cartCount: 0,
-    };
-  }
   return useCart();
 }
