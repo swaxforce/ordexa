@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { logout } from "@/lib/db/services/authService"
@@ -21,6 +21,11 @@ const LINKS = [
 export function Sidebar({ branchId }: { branchId: string | null }) {
   const pathname = usePathname()
   const [isOpen, setIsOpen] = useState(false)
+
+  useEffect(() => {
+    const label = LINKS.find(({ path }) => path === pathname)?.label ?? 'Yönetim'
+    document.title = `${label} | Ordexa`
+  }, [pathname])
 
   return (
     <>

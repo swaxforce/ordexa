@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cartCount, cartTotals, changeQuantity } from '../src/lib/cart.ts';
+import { cartCount, cartTotals, changeQuantity, matchesSearch, restoreCart } from '../src/lib/cart.ts';
 import { parseMenuLine, parsePrice, parseStock } from '../src/lib/utils/menuParse.ts';
 import { slugify, usernameToEmail } from '../src/lib/utils/username.ts';
 import { escapeHtml } from '../src/lib/utils/html.ts';
@@ -14,6 +14,19 @@ test('sepet: ekleme, azaltma, silme ve üst sınır', () => {
   assert.equal(cartCount(changeQuantity(cart, latte, 100)), 50);
   assert.deepEqual(changeQuantity(changeQuantity(cart, latte, -1), latte, -1), []);
   assert.deepEqual(changeQuantity([], latte, -1), []);
+});
+
+test('sepet: sayfa yenilenince güncel menüyle geri gelir', () => {
+  const menu = [{ ...latte, price: 130, is_available: true }, { id: 'b', name: 'Kek', price: 50, is_available: false }];
+  const saved = [{ id: 'a', quantity: 2 }, { id: 'b', quantity: 1 }, { id: 'silinmiş', quantity: 1 }, { id: 'a', quantity: 'x' }];
+  assert.deepEqual(restoreCart(saved, menu), [{ id: 'a', name: 'Latte', price: 130, quantity: 2 }]);
+  assert.deepEqual(restoreCart([], menu), []);
+});
+
+test('menüde arama: büyük harf ve Türkçe karakter farkı gözetmez', () => {
+  const product = { name: 'Buzlu Çay', description: 'IHLAMUR ve limon' };
+  for (const text of ['çay', 'CAY', ' buzlu ', 'ıhlamur', 'ihlamur', 'İHLAMUR']) assert.ok(matchesSearch(product, text), text);
+  assert.ok(!matchesSearch(product, 'kahve'));
 });
 
 test('sepet: indirim KDV matrahından önce düşer (place_order ile aynı)', () => {

@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import {
   checkCoupon, getMenuBySlug, getMenuByToken, placeOrder, MenuProduct, PublicMenu,
 } from '@/lib/db/services/customerService';
-import { CartLine, cartCount, cartTotals, changeQuantity, formatPrice } from '@/lib/cart';
+import { CartLine, cartCount, cartTotals, changeQuantity, formatPrice, matchesSearch, restoreCart } from '@/lib/cart';
 import { THEME_COLORS, ThemeColor } from '@/types/cafe';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +15,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import ServiceFab from './ServiceFab';
 
+const SEARCH_FROM = 8; // daha kısa menüde arama kutusu yer kaplamasın
+const cartKey = (token: string) => `ordexa-cart-${token}`;
 const ordersKey = (token: string) => `ordexa-orders-${token}`;
 
 function readRecentOrders(token: string): { id: string; number: string }[] {
@@ -23,6 +25,12 @@ function readRecentOrders(token: string): { id: string; number: string }[] {
   } catch {
     return [];
   }
+}
+
+function saveCart(token: string, cart: CartLine[]) {
+  try {
+    sessionStorage.setItem(cartKey(token), JSON.stringify(cart.map(({ id, quantity }) => ({ id, quantity }))));
+  } catch { /* saklanamıyorsa sepet yalnız bu sayfada yaşar */ }
 }
 
 function QuantityControl({ name, quantity, color, onChange }: { name: string; quantity: number; color: string; onChange: (delta: number) => void }) {
@@ -75,6 +83,7 @@ export function CustomerMenu({ token, slug }: { token?: string; slug?: string })
   const [menu, setMenu] = useState<PublicMenu | null>(null);
   const [error, setError] = useState<{ message: string; retry: boolean } | null>(null);
   const [category, setCategory] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -95,11 +104,21 @@ export function CustomerMenu({ token, slug }: { token?: string; slug?: string })
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (token) setRecentOrders(readRecentOrders(token)); }, [token]);
 
+  // Sayfa yenilenirse sepet kaybolmasın; fiyat ve stok güncel menüden alınır
+  useEffect(() => {
+    if (!token || !menu) return;
+    try {
+      const saved: { id: string; quantity: number }[] = JSON.parse(sessionStorage.getItem(cartKey(token)) || '[]');
+      setCart((current) => (current.length ? current : restoreCart(saved, menu.products)));
+    } catch { /* bozuk ya da erişilemeyen kayıt: boş sepetle başla */ }
+  }, [token, menu]);
+
   const visibleProducts = useMemo(() => {
     if (!menu) return [];
+    if (search.trim()) return menu.products.filter((product) => matchesSearch(product, search));
     if (category === 'featured') return menu.products.filter((product) => product.is_featured);
     return category ? menu.products.filter((product) => product.category_id === category) : menu.products;
-  }, [menu, category]);
+  }, [menu, category, search]);
 
   if (error) {
     return (
@@ -132,7 +151,9 @@ export function CustomerMenu({ token, slug }: { token?: string; slug?: string })
   const quantityOf = (id: string) => cart.find((line) => line.id === id)?.quantity ?? 0;
 
   const change = (product: Omit<CartLine, 'quantity'>, delta: number) => {
-    setCart((current) => changeQuantity(current, product, delta));
+    const next = changeQuantity(cart, product, delta);
+    setCart(next);
+    if (token) saveCart(token, next);
     setCoupon(null); // tutar değişti, kupon yeniden hesaplanmalı
     setSubmitError(null);
   };
@@ -163,6 +184,7 @@ export function CustomerMenu({ token, slug }: { token?: string; slug?: string })
       return;
     }
     const { order_id, order_number } = result.data;
+    saveCart(token, []);
     try {
       const recent = [{ id: order_id, number: order_number }, ...readRecentOrders(token)].slice(0, 5);
       localStorage.setItem(ordersKey(token), JSON.stringify(recent));
@@ -217,9 +239,9 @@ export function CustomerMenu({ token, slug }: { token?: string; slug?: string })
       <div className="sticky top-0 z-30 mt-4 border-b border-border bg-background">
         <div className="mx-auto flex max-w-3xl gap-2 overflow-x-auto px-4 py-3">
           {tabs.map((tab) => {
-            const active = category === tab.id;
+            const active = category === tab.id && !search.trim();
             return (
-              <button key={tab.id ?? 'all'} type="button" aria-pressed={active} onClick={() => setCategory(tab.id)}
+              <button key={tab.id ?? 'all'} type="button" aria-pressed={active} onClick={() => { setCategory(tab.id); setSearch(''); }}
                 className={`h-11 flex-shrink-0 rounded-button border px-4 font-medium ${active ? 'border-transparent text-white' : 'border-border bg-card'}`}
                 style={active ? { backgroundColor: color } : undefined}>
                 {tab.name}
@@ -230,7 +252,11 @@ export function CustomerMenu({ token, slug }: { token?: string; slug?: string })
       </div>
 
       <div className="mx-auto max-w-3xl px-4 pb-32 pt-6">
-        {menu.campaigns.length > 0 && category === null && (
+        {menu.products.length >= SEARCH_FROM && (
+          <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Menüde ara"
+            placeholder="Menüde ara" className="mb-6 h-12 bg-card text-base" />
+        )}
+        {menu.campaigns.length > 0 && category === null && !search.trim() && (
           <ul className="mb-6 flex gap-4 overflow-x-auto pb-2">
             {menu.campaigns.map((campaign) => (
               <li key={campaign.id} className="w-72 flex-shrink-0 rounded-card border border-border bg-card p-4">
@@ -241,7 +267,7 @@ export function CustomerMenu({ token, slug }: { token?: string; slug?: string })
           </ul>
         )}
         {visibleProducts.length === 0
-          ? <p className="py-12 text-center text-muted-foreground">Menü henüz hazırlanıyor.</p>
+          ? <p className="py-12 text-center text-muted-foreground">{search.trim() ? 'Aramanıza uyan ürün yok.' : 'Menü henüz hazırlanıyor.'}</p>
           : (
             <ul className="grid gap-4 md:grid-cols-2">
               {visibleProducts.map((product) => (

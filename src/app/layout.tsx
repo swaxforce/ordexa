@@ -10,7 +10,7 @@ const heading = Fraunces({ subsets: ["latin", "latin-ext"], variable: "--font-he
 const mono = IBM_Plex_Mono({ subsets: ["latin", "latin-ext"], weight: ["400", "500"], variable: "--font-mono" })
 
 export const metadata: Metadata = {
-  title: "Ordexa - Premium Kafe Yönetim Sistemi",
+  title: { default: "Ordexa: Kafe adisyon ve QR sipariş", template: "%s | Ordexa" },
   description: "Modern kafe yönetim ve QR sipariş sistemi",
 }
 

@@ -12,6 +12,7 @@ export const dynamic = 'force-dynamic';
 function LoginContent() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,11 +59,17 @@ function LoginContent() {
               />
             </div>
             <div>
-              <Label htmlFor="password">Şifre</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password">Şifre</Label>
+                <button type="button" aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}
+                  className="-my-2 px-1 py-2 text-sm text-muted-foreground underline">
+                  {showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                </button>
+              </div>
               <Input
                 id="password"
                 autoComplete="current-password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
