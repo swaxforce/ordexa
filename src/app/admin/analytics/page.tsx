@@ -105,7 +105,7 @@ function AnalyticsContent() {
       const sortedByQuantity = [...allSales].sort((a, b) => b.totalQuantity - a.totalQuantity);
       
       // Top 10 selling
-      const topSelling = sortedByQuantity.slice(0, 10);
+      const topSelling = sortedByQuantity.filter(p => p.totalQuantity > 0).slice(0, 10);
       
       // Bottom 10 selling (with at least 1 sale)
       const leastSelling = sortedByQuantity

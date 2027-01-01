@@ -322,7 +322,7 @@ function WaiterContent() {
                           ) : (
                             <div className="space-y-3">
                               {tableOrders.map((order) => (
-                                <div key={order.id} className="border rounded-lg p-3 bg-muted/50">
+                                <div key={order.id} className="border rounded-lg p-3 bg-background">
                                   <div className="flex items-center justify-between mb-2">
                                     <span className="text-sm font-medium">#{order.order_number}</span>
                                     {getOrderStatusBadge(order.status)}

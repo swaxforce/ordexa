@@ -355,7 +355,7 @@ function AdminTablesContent() {
           <CardContent className="pt-12 text-center">
             <div className="text-6xl mb-4">⚠️</div>
             <h3 className="text-xl font-semibold mb-2">Kafe Bilgisi Bulunamadı</h3>
-            <p className="text-muted-foreground">Lütfen geçerli bir kafe ID'si ile admin paneline erişin.</p>
+            <p className="text-muted-foreground">Lütfen geçerli bir kafe ID&apos;si ile admin paneline erişin.</p>
           </CardContent>
         </Card>
       </div>
@@ -665,7 +665,7 @@ function AdminTablesContent() {
                 <CardContent>
                   <div className="space-y-2 mb-4">
                     {order.items && order.items.map((item, index) => (
-                      <div key={index} className="flex justify-between items-center text-sm p-2 bg-muted rounded">
+                      <div key={index} className="flex justify-between items-center text-sm p-2 bg-background rounded">
                         <div className="flex items-center gap-2">
                           <span className="font-medium">{item.quantity}x {item.product_name}</span>
                         </div>

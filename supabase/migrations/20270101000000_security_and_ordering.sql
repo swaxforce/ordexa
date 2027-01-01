@@ -1,13 +1,6 @@
 -- Ordexa: erişim kurallarını kapatma ve sipariş akışını veritabanına taşıma.
 --
--- Önceki durum:
---   * orders / order_items / service_calls herkese açıktı: girişsiz biri bütün
---     kafelerin siparişlerini, müşteri adı ve telefonuyla okuyabiliyordu.
---   * Giriş yapan herkes kendi profilinde is_platform_admin alanını açabiliyordu.
---   * Üyelik tablolarında okuma kuralı olmadığı için personel kuralları hiç
---     eşleşmiyor, kafe personeli kendi verisini göremiyordu.
---
--- Yeni durum: müşteri (anon) hiçbir tabloya dokunamaz, yalnız aşağıdaki
+-- Müşteri (anon) hiçbir tabloya dokunamaz, yalnız aşağıdaki
 -- fonksiyonları çağırır. Personel yalnız yetkili olduğu şubeyi görür.
 --
 -- Bu dosya birden fazla kez çalıştırılabilir.
