@@ -11,6 +11,7 @@ export interface Database {
     Tables: {
       profiles: {
         Row: {
+          is_active: boolean
           id: string
           email: string
           full_name: string | null
@@ -21,6 +22,7 @@ export interface Database {
           updated_at: string
         }
         Insert: {
+          is_active?: boolean
           id: string
           email: string
           full_name?: string | null
@@ -31,6 +33,7 @@ export interface Database {
           updated_at?: string
         }
         Update: {
+          is_active?: boolean
           id?: string
           email?: string
           full_name?: string | null
@@ -328,6 +331,7 @@ export interface Database {
       }
       tables: {
         Row: {
+          is_occupied: boolean
           id: string
           organization_id: string
           branch_id: string
@@ -345,6 +349,7 @@ export interface Database {
           updated_at: string
         }
         Insert: {
+          is_occupied?: boolean
           id?: string
           organization_id: string
           branch_id: string
@@ -362,6 +367,7 @@ export interface Database {
           updated_at?: string
         }
         Update: {
+          is_occupied?: boolean
           id?: string
           organization_id?: string
           branch_id?: string
@@ -395,6 +401,8 @@ export interface Database {
       }
       orders: {
         Row: {
+          coupon_code: string | null
+          completed_at: string | null
           id: string
           branch_id: string
           table_id: string | null
@@ -415,6 +423,8 @@ export interface Database {
           updated_at: string
         }
         Insert: {
+          coupon_code?: string | null
+          completed_at?: string | null
           id?: string
           branch_id: string
           table_id?: string | null
@@ -435,6 +445,8 @@ export interface Database {
           updated_at?: string
         }
         Update: {
+          coupon_code?: string | null
+          completed_at?: string | null
           id?: string
           branch_id?: string
           table_id?: string | null
@@ -618,6 +630,9 @@ export interface Database {
       }
       campaigns: {
         Row: {
+          icon: string | null
+          discount_price: number | null
+          sort_order: number
           id: string
           branch_id: string
           title: string
@@ -628,6 +643,9 @@ export interface Database {
           updated_at: string
         }
         Insert: {
+          icon?: string | null
+          discount_price?: number | null
+          sort_order?: number
           id?: string
           branch_id: string
           title: string
@@ -638,6 +656,9 @@ export interface Database {
           updated_at?: string
         }
         Update: {
+          icon?: string | null
+          discount_price?: number | null
+          sort_order?: number
           id?: string
           branch_id?: string
           title?: string
@@ -658,6 +679,8 @@ export interface Database {
       }
       coupons: {
         Row: {
+          discount_type: string
+          max_discount_amount: number | null
           id: string
           branch_id: string
           code: string
@@ -671,6 +694,8 @@ export interface Database {
           updated_at: string
         }
         Insert: {
+          discount_type?: string
+          max_discount_amount?: number | null
           id?: string
           branch_id: string
           code: string
@@ -684,6 +709,8 @@ export interface Database {
           updated_at?: string
         }
         Update: {
+          discount_type?: string
+          max_discount_amount?: number | null
           id?: string
           branch_id?: string
           code?: string
@@ -1058,18 +1085,62 @@ export interface Database {
     }
     Views: {}
     Functions: {
-      clean_database_completely: {
-        Args: Record<string, never>
+      get_public_menu: {
+        Args: {
+          p_table_token?: string
+          p_branch_slug?: string
+        }
         Returns: Json
       }
-      create_order_with_validation: {
+      place_order: {
         Args: {
           p_table_token: string
           p_items: Json
-          p_customer_name?: string
-          p_customer_phone?: string
           p_special_requests?: string
-          p_is_takeaway?: boolean
+          p_coupon_code?: string
+        }
+        Returns: Json
+      }
+      check_coupon: {
+        Args: {
+          p_table_token: string
+          p_code: string
+          p_subtotal: number
+        }
+        Returns: Json
+      }
+      get_order_status: {
+        Args: {
+          p_order_id: string
+        }
+        Returns: Json
+      }
+      request_service: {
+        Args: {
+          p_table_token: string
+          p_type: string
+        }
+        Returns: Json
+      }
+      submit_review: {
+        Args: {
+          p_order_id: string
+          p_rating: number
+          p_comment?: string
+        }
+        Returns: Json
+      }
+      close_order: {
+        Args: {
+          p_order_id: string
+          p_payment_method: string
+        }
+        Returns: Json
+      }
+      set_order_item_quantity: {
+        Args: {
+          p_item_id: string
+          p_quantity: number
         }
         Returns: Json
       }

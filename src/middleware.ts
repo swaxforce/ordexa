@@ -3,40 +3,32 @@ import type { NextRequest } from 'next/server';
 import { updateSession } from '@/lib/supabase/middleware';
 
 export async function middleware(request: NextRequest) {
-  const { user, response } = await updateSession(request);
-  const pathname = request.nextUrl.pathname;
-  const url = request.nextUrl.clone();
+  const { supabase, user, response } = await updateSession(request);
+  const isLogin = request.nextUrl.pathname === '/admin/login';
 
-  // 1. If it's a customer route or order route, do not require auth
-  const pathParts = pathname.split('/').filter(Boolean);
-  
-  // Exclude old QR route format: /[cafe-slug]/[table-number]
-  if (pathParts.length === 2 && pathParts[0] !== 'admin' && pathParts[0] !== 'login' && pathParts[0] !== 'order') {
-    return response;
-  }
+  const redirectTo = (pathname: string) => {
+    const url = request.nextUrl.clone();
+    url.pathname = pathname;
+    url.search = '';
+    const redirect = NextResponse.redirect(url);
+    // Yenilenen oturum çerezleri yönlendirmede kaybolmasın
+    response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
+    return redirect;
+  };
 
-  // Exclude new QR token route: /order/[publicToken]
-  if (pathname.startsWith('/order/') || pathname === '/order-status') {
-    return response;
-  }
+  if (!user) return isLogin ? response : redirectTo('/admin/login');
+  if (isLogin) return redirectTo('/admin');
 
-  // 2. Admin Route Protection
-  if (pathname.startsWith('/admin') && pathname !== '/admin/login') {
-    if (!user) {
-      url.pathname = '/admin/login';
-      return NextResponse.redirect(url);
-    }
-  }
-
-  // If logged in admin visits login page, redirect to orders
-  if (pathname === '/admin/login' && user) {
-    url.pathname = '/admin/orders';
-    return NextResponse.redirect(url);
+  if (request.nextUrl.pathname.startsWith('/admin/super')) {
+    const { data: profile } = await supabase
+      .from('profiles').select('is_platform_admin').eq('id', user.id).maybeSingle();
+    if (!profile?.is_platform_admin) return redirectTo('/admin');
   }
 
   return response;
 }
 
+// Müşteri sayfaları oturum istemez; middleware yalnız yönetim panelinde çalışır.
 export const config = {
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/admin/:path*'],
 };

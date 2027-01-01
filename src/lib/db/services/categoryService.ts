@@ -12,58 +12,11 @@ const CategoryIdSchema = z.string().uuid('Invalid category ID format');
 // Category type from database
 type CategoryRow = Database['public']['Tables']['categories']['Row'];
 
-// Selected fields for public views
-export type CategoryPublicSelect = Pick<
-  CategoryRow,
-  'id' | 'name' | 'description' | 'sort_order'
->;
-
 // Selected fields for admin views
 export type CategoryAdminSelect = Pick<
   CategoryRow,
   'id' | 'name' | 'description' | 'sort_order' | 'created_at' | 'updated_at'
 >;
-
-/**
- * Get active categories for a branch (public menu)
- */
-export async function getPublicCategoriesByCafe(branchId: string): Promise<ServiceResult<CategoryPublicSelect[]>> {
-  const validationResult = BranchIdSchema.safeParse(branchId);
-  
-  if (!validationResult.success) {
-    return {
-      ok: false,
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'Invalid branch ID format',
-        details: validationResult.error.errors,
-      }
-    };
-  }
-
-  try {
-    const supabase = createClient();
-
-    const data = await executeQuery<CategoryPublicSelect[]>(
-      supabase
-        .from('categories')
-        .select('id, name, description, sort_order')
-        .eq('branch_id', branchId)
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: false })
-    );
-
-    return { ok: true, data: data || [] };
-  } catch (error) {
-    return {
-      ok: false,
-      error: {
-        code: 'DATABASE_ERROR',
-        message: error instanceof Error ? error.message : 'Categories fetch failed',
-      }
-    };
-  }
-}
 
 /**
  * Get all categories for a branch (admin views)
@@ -247,6 +200,7 @@ export async function softDeleteCategoryForCafe(branchId: string, categoryId: st
       .eq('branch_id', branchId)
       .eq('id', categoryId);
 
+    if (error) throw error;
     return { ok: true, data: undefined };
   } catch (error) {
     return {

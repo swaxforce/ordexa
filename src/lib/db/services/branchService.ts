@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/client';
-import { ServiceResult, ServiceError } from '../types';
+import { ServiceResult } from '../types';
 
 export interface BranchAdminSelect {
   id: string;
@@ -29,67 +29,18 @@ export async function getAllBranches(): Promise<ServiceResult<BranchAdminSelect[
   return { ok: true, data: data || [] };
 }
 
-export async function createBranch(input: CreateBranchInput): Promise<ServiceResult<BranchAdminSelect>> {
-  const supabase = createClient();
-  
-  // First, get or create a default organization
-  const { data: orgs } = await supabase
-    .from('organizations')
-    .select('id')
-    .limit(1);
-  
-  let organizationId: string;
-  
-  if (orgs && orgs.length > 0) {
-    organizationId = orgs[0].id;
-  } else {
-    // Create a default organization
-    const { data: newOrg } = await supabase
-      .from('organizations')
-      .insert({ name: 'Default Organization' })
-      .select()
-      .single();
-    
-    if (!newOrg) {
-      return { ok: false, error: { code: 'DATABASE_ERROR', message: 'Organizasyon oluşturulamadı', details: 'Failed to create default organization' } };
-    }
-    organizationId = newOrg.id;
-  }
-  
-  // Create the branch
-  const { data: branch, error: branchError } = await supabase
-    .from('branches')
-    .insert({
-      organization_id: organizationId,
-      name: input.name,
-      slug: input.slug,
-      is_active: true,
-      is_paid: true,
-    })
-    .select()
-    .single();
-
-  if (branchError) {
-    return { ok: false, error: { code: 'DATABASE_ERROR', message: 'Şube oluşturulamadı', details: branchError.message } };
-  }
-
-  // Create admin profile for the branch
-  const { error: profileError } = await supabase.auth.admin.createUser({
-    email: `${input.slug}@admin.com`,
-    password: input.initialPassword,
-    email_confirm: true,
-    user_metadata: {
-      role: 'branch_admin',
-      branch_id: branch.id,
-    },
+export async function createBranch(input: CreateBranchInput): Promise<ServiceResult<void>> {
+  // Yönetici hesabı açmak servis anahtarı ister; bu yüzden sunucuda yapılır.
+  const response = await fetch('/api/admin/branches', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
   });
-
-  if (profileError) {
-    console.error('Admin profile creation failed:', profileError);
-    // Continue anyway - branch was created successfully
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    return { ok: false, error: { code: 'CREATE_FAILED', message: body?.error || 'Kafe oluşturulamadı' } };
   }
-
-  return { ok: true, data: branch };
+  return { ok: true, data: undefined };
 }
 
 export async function toggleBranchStatus(branchId: string, newStatus: boolean): Promise<ServiceResult<void>> {

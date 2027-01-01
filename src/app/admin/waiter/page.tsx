@@ -1,11 +1,13 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useCallback, useState, useEffect, Suspense } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { createClient } from '@/lib/supabase/client';
+import { getOpenOrders, OrderAdminSelect } from '@/lib/db/services/orderService';
+import { useBranchRealtime } from '@/hooks/useBranchRealtime';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -17,7 +19,8 @@ function WaiterContent() {
   const [serviceCalls, setServiceCalls] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [tables, setTables] = useState<any[]>([]);
-  const [activeOrders, setActiveOrders] = useState<any[]>([]);
+  const [activeOrders, setActiveOrders] = useState<OrderAdminSelect[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'calls' | 'orders'>('calls');
 
   // Play bell sound when new service call arrives
@@ -26,128 +29,50 @@ function WaiterContent() {
     audio.play().catch(console.error);
   };
 
-  useEffect(() => {
+  const fetchAll = useCallback(async () => {
     if (!branchId) {
-      router.push('/admin/login');
+      setError('Kafe bilgisi bulunamadı');
+      setLoading(false);
       return;
     }
-
     const supabase = createClient();
-
-    // Fetch initial service calls
-    const fetchServiceCalls = async () => {
-      const { data, error } = await supabase
+    const [calls, tableRows, orders] = await Promise.all([
+      supabase
         .from('service_calls')
-        .select('*, tables(table_number, name)')
+        .select('id, type, status, created_at, tables(table_number, name)')
         .eq('branch_id', branchId)
         .in('status', ['pending', 'active'])
-        .order('created_at', { ascending: false });
-
-      if (error) {
-        console.error('Error fetching service calls:', error);
-      } else {
-        setServiceCalls(data || []);
-      }
-      setLoading(false);
-    };
-
-    // Fetch tables
-    const fetchTables = async () => {
-      const { data, error } = await supabase
+        .order('created_at', { ascending: false }),
+      supabase
         .from('tables')
-        .select('*')
+        .select('id, table_number, name, capacity')
         .eq('branch_id', branchId)
         .eq('is_active', true)
-        .order('table_number', { ascending: true });
+        .is('archived_at', null),
+      getOpenOrders(branchId),
+    ]);
 
-      if (error) {
-        console.error('Error fetching tables:', error);
-      } else {
-        setTables(data || []);
-      }
-    };
+    if (calls.error || tableRows.error || !orders.ok) {
+      setError('Bilgiler yüklenemedi, yeniden deneniyor');
+    } else {
+      setError(null);
+      setServiceCalls(calls.data);
+      setTables([...tableRows.data].sort((a, b) => a.table_number.localeCompare(b.table_number, 'tr', { numeric: true })));
+      setActiveOrders(orders.data);
+    }
+    setLoading(false);
+  }, [branchId]);
 
-    // Fetch active orders
-    const fetchActiveOrders = async () => {
-      const { data, error } = await supabase
-        .from('orders')
-        .select('*, tables(table_number, name), order_items(*, products(name))')
-        .eq('branch_id', branchId)
-        .in('status', ['pending', 'preparing', 'ready'])
-        .order('created_at', { ascending: false });
+  useEffect(() => { fetchAll(); }, [fetchAll]);
+  useBranchRealtime(branchId, ['service_calls', 'orders'], (table, event) => {
+    if (table === 'service_calls' && event === 'INSERT') playBellSound();
+    fetchAll();
+  });
 
-      if (error) {
-        console.error('Error fetching active orders:', error);
-      } else {
-        setActiveOrders(data || []);
-      }
-    };
-
-    fetchServiceCalls();
-    fetchTables();
-    fetchActiveOrders();
-
-    // Subscribe to new service calls
-    const serviceCallsChannel = supabase
-      .channel('service-calls')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'service_calls',
-          filter: `branch_id=eq.${branchId}`,
-        },
-        (payload) => {
-          if (payload.eventType === 'INSERT') {
-            playBellSound();
-            setServiceCalls((prev) => [payload.new, ...prev]);
-          } else if (payload.eventType === 'UPDATE') {
-            setServiceCalls((prev) =>
-              prev.map((call) =>
-                call.id === payload.new.id ? payload.new : call
-              ).filter((call) => call.status !== 'resolved')
-            );
-          } else if (payload.eventType === 'DELETE') {
-            setServiceCalls((prev) => prev.filter((call) => call.id !== payload.old.id));
-          }
-        }
-      )
-      .subscribe();
-
-    // Subscribe to orders changes
-    const ordersChannel = supabase
-      .channel('orders-waiter')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'orders',
-          filter: `branch_id=eq.${branchId}`,
-        },
-        () => {
-          fetchActiveOrders();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(serviceCallsChannel);
-      supabase.removeChannel(ordersChannel);
-    };
-  }, [branchId, router]);
-
-  const updateServiceCallStatus = async (callId: string, status: 'active' | 'resolved') => {
-    const supabase = createClient();
-    const mappedStatus = status === 'resolved' ? 'completed' : 'active';
-    await supabase
-      .from('service_calls')
-      .update({ 
-        status: mappedStatus,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', callId);
+  const updateServiceCallStatus = async (callId: string, status: 'active' | 'completed') => {
+    const { error } = await createClient().from('service_calls').update({ status }).eq('id', callId);
+    if (error) alert('Çağrı güncellenemedi');
+    fetchAll();
   };
 
   const getServiceCallIcon = (type: string) => {
@@ -172,7 +97,6 @@ function WaiterContent() {
     switch (status) {
       case 'pending': return <Badge className="bg-yellow-500">Bekliyor</Badge>;
       case 'active': return <Badge className="bg-blue-500">Kabul Edildi</Badge>;
-      case 'resolved': return <Badge className="bg-green-500">Tamamlandı</Badge>;
       default: return <Badge>{status}</Badge>;
     }
   };
@@ -180,6 +104,8 @@ function WaiterContent() {
   const getOrderStatusBadge = (status: string) => {
     switch (status) {
       case 'pending': return <Badge className="bg-yellow-500">Bekliyor</Badge>;
+      case 'confirmed': return <Badge className="bg-purple-500">Onaylandı</Badge>;
+      case 'served': return <Badge className="bg-teal-600">Servis edildi</Badge>;
       case 'preparing': return <Badge className="bg-orange-500">Hazırlanıyor</Badge>;
       case 'ready': return <Badge className="bg-green-500">Hazır</Badge>;
       default: return <Badge>{status}</Badge>;
@@ -212,16 +138,16 @@ function WaiterContent() {
 
   return (
     <motion.div
-      className="min-h-screen bg-background p-8"
+      className="bg-background"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.3 }}
     >
       <div className="max-w-6xl mx-auto space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold">Garson Paneli</h1>
-            <p className="text-muted-foreground">Realtime hizmet çağrıları ve masa takibi</p>
+            <p className="text-muted-foreground">Anlık hizmet çağrıları ve masa takibi</p>
           </div>
           <div className="flex gap-2">
             <Button
@@ -239,8 +165,10 @@ function WaiterContent() {
           </div>
         </div>
 
+        {error && <p role="alert" className="text-destructive">{error}</p>}
+
         {/* Tab Navigation */}
-        <div className="flex gap-2 border-b">
+        <div className="flex flex-wrap gap-2 border-b">
           <Button
             variant={activeTab === 'calls' ? 'default' : 'ghost'}
             onClick={() => setActiveTab('calls')}
@@ -313,11 +241,11 @@ function WaiterContent() {
                         <CardHeader>
                           <div className="flex items-start justify-between">
                             <div className="flex items-center gap-3">
-                              <div className="text-3xl">{getServiceCallIcon(call.call_type)}</div>
+                              <div className="text-3xl">{getServiceCallIcon(call.type)}</div>
                               <div>
-                                <CardTitle className="text-lg">{getServiceCallLabel(call.call_type)}</CardTitle>
+                                <CardTitle className="text-lg">{getServiceCallLabel(call.type)}</CardTitle>
                                 <CardDescription>
-                                  Masa {call.tables?.table_number || call.tables?.name || 'Bilinmiyor'} • {new Date(call.created_at).toLocaleString('tr-TR')}
+                                  {call.tables?.name || `Masa ${call.tables?.table_number ?? 'bilinmiyor'}`} • {new Date(call.created_at).toLocaleString('tr-TR')}
                                 </CardDescription>
                               </div>
                             </div>
@@ -337,7 +265,7 @@ function WaiterContent() {
                             )}
                             {call.status === 'active' && (
                               <Button
-                                onClick={() => updateServiceCallStatus(call.id, 'resolved')}
+                                onClick={() => updateServiceCallStatus(call.id, 'completed')}
                                 size="sm"
                                 className="bg-green-500 hover:bg-green-600"
                               >
@@ -400,9 +328,9 @@ function WaiterContent() {
                                     {getOrderStatusBadge(order.status)}
                                   </div>
                                   <div className="space-y-1">
-                                    {order.order_items?.map((item: any) => (
+                                    {order.items.map((item) => (
                                       <div key={item.id} className="text-sm flex justify-between">
-                                        <span>{item.quantity}x {item.products?.name || 'Ürün'}</span>
+                                        <span>{item.quantity}x {item.product_name}</span>
                                         <span className="text-muted-foreground">
                                           {item.status === 'ready' ? '✅ Hazır' : 
                                            item.status === 'preparing' ? '👨‍🍳 Hazırlanıyor' : '⏳ Bekliyor'}

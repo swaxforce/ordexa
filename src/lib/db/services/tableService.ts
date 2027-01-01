@@ -12,50 +12,11 @@ const TableIdSchema = z.string().uuid('Invalid table ID format');
 // Table type from database
 type TableRow = Database['public']['Tables']['tables']['Row'];
 
-// Selected table fields for public queries
-export type TablePublicSelect = Pick<
-  TableRow,
-  'id' | 'table_number' | 'name' | 'capacity' | 'location' | 'public_token'
->;
-
 // Selected table fields for admin queries
 export type TableAdminSelect = Pick<
   TableRow,
   'id' | 'table_number' | 'name' | 'capacity' | 'is_active' | 'location' | 'archived_at' | 'created_at' | 'updated_at' | 'public_token' | 'qr_token' | 'branch_id' | 'organization_id'
 >;
-
-/**
- * Get active tables for a specific branch (public view)
- */
-export async function getPublicTablesByCafe(branchId: string): Promise<ServiceResult<TablePublicSelect[]>> {
-  const validationResult = BranchIdSchema.safeParse(branchId);
-  if (!validationResult.success) {
-    return {
-      ok: false,
-      error: { code: 'VALIDATION_ERROR', message: 'Invalid branch ID format', details: validationResult.error.errors }
-    };
-  }
-
-  try {
-    const supabase = createClient();
-    const data = await executeQuery<TablePublicSelect[]>(
-      supabase
-        .from('tables')
-        .select('id, table_number, name, capacity, location, public_token')
-        .eq('branch_id', branchId)
-        .eq('is_active', true)
-        .is('archived_at', null)
-        .order('table_number', { ascending: true })
-    );
-
-    return { ok: true, data: data || [] };
-  } catch (error) {
-    return {
-      ok: false,
-      error: { code: 'DATABASE_ERROR', message: error instanceof Error ? error.message : 'Failed to fetch public tables' }
-    };
-  }
-}
 
 /**
  * Get all tables for a specific branch (admin view)
@@ -85,39 +46,6 @@ export async function getTablesByCafe(branchId: string): Promise<ServiceResult<T
     return {
       ok: false,
       error: { code: 'DATABASE_ERROR', message: error instanceof Error ? error.message : 'Failed to fetch tables' }
-    };
-  }
-}
-
-/**
- * Get a public table by ID
- */
-export async function getPublicTableByIdForCafe(branchId: string, tableId: string): Promise<ServiceResult<TablePublicSelect>> {
-  const branchIdValidation = BranchIdSchema.safeParse(branchId);
-  const tableIdValidation = TableIdSchema.safeParse(tableId);
-  
-  if (!branchIdValidation.success || !tableIdValidation.success) {
-    return { ok: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid identifiers' } };
-  }
-
-  try {
-    const supabase = createClient();
-    const data = await executeQuery<TablePublicSelect>(
-      supabase
-        .from('tables')
-        .select('id, table_number, name, capacity, location, public_token')
-        .eq('branch_id', branchId)
-        .eq('id', tableId)
-        .eq('is_active', true)
-        .is('archived_at', null)
-        .single()
-    );
-
-    return { ok: true, data };
-  } catch (error) {
-    return {
-      ok: false,
-      error: { code: 'DATABASE_ERROR', message: error instanceof Error ? error.message : 'Failed to fetch table' }
     };
   }
 }
@@ -171,10 +99,10 @@ export async function createTableForCafe(branchId: string, input: unknown): Prom
 
     return { ok: true, data };
   } catch (error) {
-    if (error instanceof Error && (error as any).code === '23505') {
+    if (error instanceof Error && error.message.includes('duplicate key')) {
       return {
         ok: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Table number already exists for this branch' }
+        error: { code: 'VALIDATION_ERROR', message: 'Bu masa numarası zaten var' }
       };
     }
     return {
@@ -200,6 +128,7 @@ export async function updateTableForCafe(branchId: string, tableId: string, inpu
     name: z.string().max(255).optional(),
     capacity: z.number().int().min(1).optional(),
     is_active: z.boolean().optional(),
+    is_occupied: z.boolean().optional(),
     location: z.string().max(50).optional(),
   }).safeParse(input);
   
@@ -253,6 +182,7 @@ export async function softDeleteTableForCafe(branchId: string, tableId: string):
         })
         .eq('branch_id', branchId)
         .eq('id', tableId)
+        .select('id')
         .single()
     );
 

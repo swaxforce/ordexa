@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useEffect, useState, Suspense } from 'react';
+import React, { useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { getCafeById, updateCafe, getCafeByIdOrSlug } from '@/lib/db/services/cafeService';
-import { cleanupDatabaseData } from './cleanup';
+import { updateCafe } from '@/lib/db/services/cafeService';
 import { createClient } from '@/lib/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -23,9 +22,11 @@ function SettingsContent() {
   const branchId = searchParams.get('branch_id');
   
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [error, setError] = useState<string | null>(null);
+  // Ayarlar yüklenmeden otomatik kayıt çalışırsa boş değerler gerçek bilgilerin üstüne yazılır
+  const [loaded, setLoaded] = useState(false);
+  const skipNextSave = useRef(true);
   
   const [settings, setSettings] = useState({
     name: '',
@@ -62,9 +63,13 @@ function SettingsContent() {
 
   // Autosave with debounce
   useEffect(() => {
+    if (!branchId || !loaded) return;
+    if (skipNextSave.current) {
+      // İlk değişim yüklenen değerlerin kendisidir, kaydetmeye gerek yok
+      skipNextSave.current = false;
+      return;
+    }
     const timeoutId = setTimeout(async () => {
-      if (!branchId || loading) return;
-      
       setSaveStatus('saving');
       
       try {
@@ -86,7 +91,7 @@ function SettingsContent() {
           currency: settings.currency,
           settings: {
             enableOnlineOrders: settings.enableOnlineOrders,
-            enableBillRequest: settings.enableBillRequest,
+            is_bill_request_active: settings.enableBillRequest,
             bill_request_type: settings.enableBillRequestType,
             enableRatings: settings.isFeedbackActive,
             show_product_images: settings.showProductImages,
@@ -134,8 +139,6 @@ function SettingsContent() {
             welcomeMessage: settings.welcomeMessage,
           } as BranchSettings
         };
-
-        console.log('DATABASE-FOCUSED: Saving settings to database for branch:', branchId);
         
         // STRICT: Database write must succeed before considering save successful
         const result = await updateCafe(branchId, cafeSettings as any);
@@ -144,7 +147,6 @@ function SettingsContent() {
           // Only update save status after successful database write
           setSaveStatus('saved');
           setTimeout(() => setSaveStatus('idle'), 2000);
-          console.log('DATABASE-FOCUSED: Settings saved successfully to database');
         } else {
           console.error('DATABASE-FOCUSED: Save failed, changes not persisted:', result.error);
           setSaveStatus('error');
@@ -158,45 +160,18 @@ function SettingsContent() {
     }, 1500); // 1.5 second debounce
 
     return () => clearTimeout(timeoutId);
-  }, [settings, branchId, loading]);
+  }, [settings, branchId, loaded]);
 
   useEffect(() => {
     async function fetchData() {
       setLoading(true);
+      setLoaded(false);
       
       try {
         const supabase = createClient();
-        
-        // Hard coded cafe fetch with fallback mechanism - BYPASS auth session if missing
-        let finalBranchId: string | null = branchId || null;
-        
-        // Try to get from auth session first
-        // Try to get from auth session first
-        const { data: sessionData } = await supabase.auth.getSession();
-        if (sessionData?.session?.user) {
-          // Get branch memberships
-          const { data: memberships } = await supabase
-            .from('branch_memberships')
-            .select('branch_id')
-            .eq('profile_id', sessionData.session.user.id)
-            .limit(1);
-          if (memberships && memberships.length > 0) {
-            finalBranchId = memberships[0].branch_id;
-          }
-        }
 
-        // 2. O da yoksa veritabanındaki EN ÜSTTEKİ ŞUBEYİ getir
-        if (!finalBranchId) {
-          const { data: anyCafe } = await supabase.from('branches').select('id, slug').limit(1);
-          if (anyCafe && anyCafe.length > 0) {
-            finalBranchId = anyCafe[0].id;
-          }
-        }
-        
-        // Bulunan garanti şube bilgisiyle state'i doldur ve localStorage'a kesin olarak yaz!
-        if (finalBranchId) {
-          console.log('Fetching branch with ID:', finalBranchId);
-          const { data: finalCafe } = await supabase.from('branches').select('*').eq('id', finalBranchId).single();
+        if (branchId) {
+          const { data: finalCafe } = await supabase.from('branches').select('*').eq('id', branchId).maybeSingle();
           if (finalCafe) {
             const cafeSettings = finalCafe.settings as BranchSettings || {};
             const defaultWorkingHours = {
@@ -253,7 +228,7 @@ function SettingsContent() {
               address: finalCafe.address || '',
               phone: finalCafe.phone || '',
               email: finalCafe.email || '',
-              taxRate: finalCafe.tax_rate || 18,
+              taxRate: finalCafe.tax_rate ?? 18,
               showTax: finalCafe.show_tax !== false,
               currency: finalCafe.currency || '₺',
               closingTime: '23:00',
@@ -271,9 +246,9 @@ function SettingsContent() {
               isFeedbackActive: cafeSettings.is_feedback_active !== false,
               workingHours: mappedWorkingHours,
             });
-            localStorage.setItem('cafeSlug', finalCafe.slug);
+            skipNextSave.current = true;
+            setLoaded(true);
           } else {
-            console.error('Branch not found with ID:', finalBranchId);
             setError("Kafe bulunamadı");
           }
         } else {
@@ -289,32 +264,6 @@ function SettingsContent() {
 
     fetchData();
   }, [branchId]);
-
-  const handleCleanup = async () => {
-    if (!branchId) {
-      alert("Kafe bilgisi bulunamadı");
-      return;
-    }
-
-    if (!confirm('Eski siparişleri ve garson bildirimlerini temizlemek istediğinizden emin misiniz? Bu işlem geri alınamaz.')) {
-      return;
-    }
-
-    setSaving(true);
-    
-    try {
-      const result = await cleanupDatabaseData();
-      if (result.success) {
-        alert("Eski veriler başarıyla temizlendi!");
-      } else {
-        alert("Temizleme sırasında hata oluştu");
-      }
-    } catch (err) {
-      alert("Temizleme hatası: " + (err instanceof Error ? err.message : 'Bilinmeyen hata'));
-    }
-    
-    setSaving(false);
-  };
 
   if (loading) {
     return (
@@ -734,20 +683,6 @@ function SettingsContent() {
             </div>
           </CardContent>
         </Card>
-        </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.7 }}
-        >
-          <Button
-            onClick={handleCleanup}
-            variant="outline"
-            className="rounded-button"
-          >
-            Test Verilerini Temizle
-          </Button>
         </motion.div>
       </div>
     </motion.div>

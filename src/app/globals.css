@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -34,6 +32,7 @@
     --warning: 30 100% 62%; /* #FF9A3D */
     
     /* Köşe Yarıçapları */
+    --radius: 12px;
     --radius-card: 20px;
     --radius-button: 12px;
     --radius-pill: 9999px;
@@ -41,11 +40,6 @@
     /* Gölge */
     --shadow-sm: 0 8px 24px rgba(30,38,32,0.06);
     --shadow-md: 0 12px 32px rgba(30,38,32,0.10);
-    
-    /* Fontlar */
-    --font-heading: 'Fraunces', serif;
-    --font-body: 'Inter', sans-serif;
-    --font-mono: 'IBM Plex Mono', monospace;
   }
 
   .dark {

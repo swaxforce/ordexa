@@ -17,7 +17,11 @@ export type ServiceErrorCode =
   | 'INVALID_TOKEN'
   | 'INACTIVE_TABLE'
   | 'INACTIVE_BRANCH'
-  | 'INSUFFICIENT_STOCK';
+  | 'INSUFFICIENT_STOCK'
+  | 'AUTH_ERROR'
+  | 'NO_BRANCH'
+  | 'CREATE_FAILED'
+  | 'ORDER_REJECTED';
 
 export type ServiceError = {
   code: ServiceErrorCode;
