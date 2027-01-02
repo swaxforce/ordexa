@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import Tesseract from 'tesseract.js';
 import { MenuImporter } from '@/components/MenuImporter';
 import { getEmojiByProductName, EMOJI_GALLERY } from '@/lib/utils/emojiDictionary';
 import { uploadFileToStorage } from '@/lib/supabase/storage';
@@ -46,8 +45,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-// import { Switch } from '@/components/ui/switch';
-// import { useToastClient } from '@/hooks/use-toast';
 
 export const dynamic = 'force-dynamic';
 
@@ -70,7 +67,6 @@ function AdminMenuContent() {
   const [products, setProducts] = useState<ProductAdminSelect[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'categories' | 'products' | 'campaigns' | 'coupons'>('categories');
-  const [productAddMethod, setProductAddMethod] = useState<'manual' | 'bulk' | 'ocr'>('manual');
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<CategoryAdminSelect | null>(null);
@@ -95,6 +91,7 @@ function AdminMenuContent() {
     sort_order: 0,
     stock: null as number | null,
     icon: '',
+    department: 'kitchen',
   });
 
   // Auto-assign emoji based on product name
@@ -105,17 +102,11 @@ function AdminMenuContent() {
     }
   }, [productForm.name]);
 
-  const [bulkText, setBulkText] = useState('');
-  const [parsedProducts, setParsedProducts] = useState<Array<{ name: string; price: number; description: string; category: string }>>([]);
-  const [ocrImage, setOcrImage] = useState<string | null>(null);
-  const [ocrResults, setOcrResults] = useState<Array<{ name: string; price: number; description: string; category: string }>>([]);
   const [selectedDefaultImage, setSelectedDefaultImage] = useState<string | null>(null);
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [campaigns, setCampaigns] = useState<any[]>([]);
   const [campaignDialogOpen, setCampaignDialogOpen] = useState(false);
   const [editingCampaign, setEditingCampaign] = useState<any>(null);
-  const [selectedCampaignProducts, setSelectedCampaignProducts] = useState<string[]>([]);
   const [campaignForm, setCampaignForm] = useState({
     title: '',
     description: '',
@@ -176,22 +167,15 @@ function AdminMenuContent() {
         setCampaigns(campaigns.map(c => c.id === editingCampaign.id ? result.data : c));
         setCampaignDialogOpen(false);
         setEditingCampaign(null);
-        setSelectedCampaignProducts([]);
       } else {
         alert(result.error.message);
       }
     } else {
-      const campaignProducts = selectedCampaignProducts.map(productId => ({
-        product_id: productId,
-        discount_price: campaignForm.discount_price,
-      }));
-      
-      const result = await createCampaign({ branchId, ...campaignForm, products: campaignProducts });
+      const result = await createCampaign({ branchId, ...campaignForm });
       if (result.ok) {
         setCampaigns([...campaigns, result.data]);
         setCampaignDialogOpen(false);
         setCampaignForm({ title: '', description: '', image_url: '', icon: '🎉', discount_price: 0, is_active: true, sort_order: 0 });
-        setSelectedCampaignProducts([]);
       } else {
         alert(result.error.message);
       }
@@ -233,6 +217,8 @@ function AdminMenuContent() {
     const result = await createCoupon({
       branchId,
       code: couponForm.code,
+      discountType: couponForm.discountType,
+      maxDiscountAmount: couponForm.maxDiscountAmount || undefined,
       discountAmount: couponForm.discountValue,
       minOrderAmount: couponForm.minOrderAmount || undefined,
       maxUsages: couponForm.usageLimit || undefined,
@@ -364,7 +350,7 @@ function AdminMenuContent() {
     
     setProductDialogOpen(false);
     setEditingProduct(null);
-    setProductForm({ name: '', description: '', price: 0, image_url: '', category_id: '', is_available: true, is_featured: false, sort_order: 0, stock: null, icon: '' });
+    setProductForm({ name: '', description: '', price: 0, image_url: '', category_id: '', is_available: true, is_featured: false, sort_order: 0, stock: null, icon: '', department: 'kitchen' });
   };
 
   const editCategory = (category: CategoryAdminSelect) => {
@@ -407,23 +393,9 @@ function AdminMenuContent() {
       sort_order: product.sort_order,
       stock: product.stock,
       icon: product.icon || '',
+      department: product.department || 'kitchen',
     });
     setProductDialogOpen(true);
-  };
-
-  const handleQuickPriceUpdate = async (productId: string, newPrice: number) => {
-    if (!branchId) {
-      alert("Kafe bilgisi bulunamadı");
-      return;
-    }
-
-    const result = await updateProduct(branchId, productId, { price: newPrice });
-    if (result.ok) {
-      setProducts(products.map(p => p.id === productId ? result.data : p));
-      alert("Fiyat güncellendi");
-    } else {
-      alert(result.error.message);
-    }
   };
 
   const handleBulkDelete = async () => {
@@ -524,396 +496,6 @@ function AdminMenuContent() {
     }
   };
 
-  const parseBulkText = () => {
-    const lines = bulkText.split('\n').filter(line => line.trim());
-    const parsed = lines.map(line => {
-      // Try different separators: -, |, ;, comma, tab
-      let parts: string[] = [];
-      if (line.includes('-')) {
-        parts = line.split('-').map(p => p.trim());
-      } else if (line.includes('|')) {
-        parts = line.split('|').map(p => p.trim());
-      } else if (line.includes(';')) {
-        parts = line.split(';').map(p => p.trim());
-      } else if (line.includes(',')) {
-        parts = line.split(',').map(p => p.trim());
-      } else {
-        parts = line.split(/\s+/).filter(p => p.trim());
-      }
-
-      if (parts.length >= 2) {
-        const name = parts[0];
-        // Find price in remaining parts (look for numbers with currency symbols)
-        let price = 0;
-        let description = '';
-        let priceIndex = -1;
-
-        for (let i = 1; i < parts.length; i++) {
-          const part = parts[i];
-          // Check if this part contains a price
-          const priceMatch = part.match(/[\d.,]+/);
-          if (priceMatch) {
-            const priceStr = priceMatch[0].replace(/[^\d.,]/g, '');
-            const parsedPrice = parseFloat(priceStr.replace(',', '.')) || 0;
-            if (parsedPrice > 0) {
-              price = parsedPrice;
-              priceIndex = i;
-              break;
-            }
-          }
-        }
-
-        // If no price found in parts, try to extract from the whole line
-        if (price === 0) {
-          const priceMatch = line.match(/[\d.,]+\s*(TL|₺|\$|€)?/i);
-          if (priceMatch) {
-            const priceStr = priceMatch[0].replace(/[^\d.,]/g, '');
-            price = parseFloat(priceStr.replace(',', '.')) || 0;
-          }
-        }
-
-        // Build description from parts after price
-        if (priceIndex > 0) {
-          description = parts.slice(priceIndex + 1).join(' ');
-        } else if (parts.length > 2) {
-          description = parts.slice(2).join(' ');
-        }
-
-        // Clean up description - remove currency symbols and numbers
-        description = description.replace(/TL|₺|\$|€|£/gi, '').trim();
-
-        // Auto-detect category based on product name
-        let category = 'Diğer';
-        const nameLower = name.toLowerCase();
-        
-        if (nameLower.includes('kahve') || nameLower.includes('latte') || nameLower.includes('espresso') || 
-            nameLower.includes('americano') || nameLower.includes('cappuccino') || nameLower.includes('mocha') || 
-            nameLower.includes('filtre') || nameLower.includes('türk')) {
-          category = 'Kahveler';
-        } else if (nameLower.includes('çay') || nameLower.includes('matcha') || nameLower.includes('bitki')) {
-          category = 'Çaylar';
-        } else if (nameLower.includes('tatlı') || nameLower.includes('trileçe') || nameLower.includes('cheesecake') || 
-                   nameLower.includes('pasta') || nameLower.includes('tiramisu') || nameLower.includes('waffle') || 
-                   nameLower.includes('dondurma')) {
-          category = 'Tatlılar';
-        } else if (nameLower.includes('burger') || nameLower.includes('sandviç') || nameLower.includes('tost')) {
-          category = 'Burgerler ve Sandviçler';
-        } else if (nameLower.includes('pizza')) {
-          category = 'Pizzalar';
-        } else if (nameLower.includes('salata')) {
-          category = 'Salatalar';
-        } else if (nameLower.includes('çorba')) {
-          category = 'Çorbalar';
-        } else if (nameLower.includes('kola') || nameLower.includes('gazoz') || nameLower.includes('limonata') || 
-                   nameLower.includes('meyve suyu') || nameLower.includes('ayran')) {
-          category = 'Soğuk İçecekler';
-        } else if (nameLower.includes('su')) {
-          category = 'Sular';
-        } else if (nameLower.includes('kahvaltı') || nameLower.includes('omlet') || nameLower.includes('menemen')) {
-          category = 'Kahvaltılıklar';
-        } else if (nameLower.includes('yemek') || nameLower.includes('et') || nameLower.includes('tavuk') || 
-                   nameLower.includes('balık')) {
-          category = 'Ana Yemekler';
-        }
-
-        if (price > 0) {
-          return { name, price, description, category };
-        }
-      }
-      return null;
-    }).filter(Boolean) as Array<{ name: string; price: number; description: string; category: string }>;
-    setParsedProducts(parsed);
-  };
-
-  const handleOcrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        setOcrImage(reader.result as string);
-        
-        try {
-          const result = await Tesseract.recognize(
-            file,
-            'tur',
-            {
-              logger: (m: any) => console.log(m)
-            }
-          );
-          
-          const text = result.data.text;
-          const lines = text.split('\n').filter(line => line.trim());
-          
-          const parsed = lines.map(line => {
-            // Try to extract price from the line
-            const priceMatch = line.match(/(\d+[.,]?\d*)\s*(?:₺|TL|tl)?/);
-            const price = priceMatch ? parseFloat(priceMatch[1].replace(',', '.')) : 0;
-            
-            // Remove price from line to get name
-            const name = line.replace(/(\d+[.,]?\d*)\s*(?:₺|TL|tl)?/g, '').trim();
-            
-            // Auto-detect category based on product name
-            let category = 'Diğer';
-            const nameLower = name.toLowerCase();
-            
-            if (nameLower.includes('kahve') || nameLower.includes('latte') || nameLower.includes('espresso') || 
-                nameLower.includes('americano') || nameLower.includes('cappuccino') || nameLower.includes('mocha') || 
-                nameLower.includes('filtre') || nameLower.includes('türk')) {
-              category = 'Kahveler';
-            } else if (nameLower.includes('çay') || nameLower.includes('matcha') || nameLower.includes('bitki')) {
-              category = 'Çaylar';
-            } else if (nameLower.includes('tatlı') || nameLower.includes('trileçe') || nameLower.includes('cheesecake') || 
-                       nameLower.includes('pasta') || nameLower.includes('tiramisu') || nameLower.includes('waffle') || 
-                       nameLower.includes('dondurma')) {
-              category = 'Tatlılar';
-            } else if (nameLower.includes('burger') || nameLower.includes('sandviç') || nameLower.includes('tost')) {
-              category = 'Burgerler ve Sandviçler';
-            } else if (nameLower.includes('pizza')) {
-              category = 'Pizzalar';
-            } else if (nameLower.includes('salata')) {
-              category = 'Salatalar';
-            } else if (nameLower.includes('çorba')) {
-              category = 'Çorbalar';
-            } else if (nameLower.includes('kola') || nameLower.includes('gazoz') || nameLower.includes('limonata') || 
-                       nameLower.includes('meyve suyu') || nameLower.includes('ayran')) {
-              category = 'Soğuk İçecekler';
-            } else if (nameLower.includes('su')) {
-              category = 'Sular';
-            } else if (nameLower.includes('kahvaltı') || nameLower.includes('omlet') || nameLower.includes('menemen')) {
-              category = 'Kahvaltılıklar';
-            } else if (nameLower.includes('yemek') || nameLower.includes('et') || nameLower.includes('tavuk') || 
-                       nameLower.includes('balık')) {
-              category = 'Ana Yemekler';
-            }
-            
-            if (name && price > 0) {
-              return { name, price, description: '', category };
-            }
-            return null;
-          }).filter(Boolean) as Array<{ name: string; price: number; description: string; category: string }>;
-          
-          setOcrResults(parsed);
-        } catch (error) {
-          console.error('OCR Error:', error);
-          alert('OCR işlemi başarısız oldu. Lütfen tekrar deneyin.');
-        }
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const handleCreateFromOcr = async () => {
-    if (!branchId || ocrResults.length === 0) {
-      alert('OCR sonuçları bulunamadı veya kafe bilgisi eksik');
-      return;
-    }
-
-    // Create a default category for OCR products
-    const categoryResult = await createCategoryForCafe(branchId, {
-      name: 'Menü Ürünleri',
-      description: 'OCR ile eklenen ürünler',
-      icon: '📋',
-      color: '#3b82f6',
-      sort_order: categories.length,
-      is_active: true,
-    });
-
-    if (!categoryResult.ok) {
-      alert(`Kategori oluşturulamadı: ${categoryResult.error.message}`);
-      return;
-    }
-
-    const categoryId = categoryResult.data.id;
-
-    // Create products from OCR results
-    let successCount = 0;
-    for (const item of ocrResults) {
-      const productResult = await createProduct({
-        branchId,
-        name: item.name,
-        description: item.description,
-        price: item.price,
-        image_url: selectedDefaultImage || null,
-        category_id: categoryId,
-        is_available: true,
-        is_featured: false,
-        sort_order: products.length + successCount,
-      });
-
-      if (productResult.ok) {
-        successCount++;
-      }
-    }
-
-    // Refresh products
-    const productsResult = await getProductsByCafe(branchId);
-    if (productsResult.ok) {
-      setProducts(productsResult.data);
-    }
-
-    // Refresh categories
-    const categoriesResult = await getCategoriesByCafe(branchId);
-    if (categoriesResult.ok) {
-      setCategories(categoriesResult.data);
-    }
-
-    alert(`${successCount}/${ocrResults.length} ürün başarıyla eklendi!`);
-    setOcrResults([]);
-    setOcrImage(null);
-    setSelectedDefaultImage(null);
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setUploadedFile(file);
-      // In production, upload to Supabase Storage here
-      // For now, we'll use a placeholder
-      const placeholderUrl = `https://via.placeholder.com/400x300?text=${ encodeURIComponent(file.name)}`;
-      setProductForm({ ...productForm, image_url: placeholderUrl });
-    }
-  };
-
-  const addBulkProducts = async () => {
-    if (!branchId) {
-      alert("Kafe ID bulunamadı");
-      return;
-    }
-
-    // Create categories from parsed products if they don't exist
-    const uniqueCategories = [...new Set(parsedProducts.map(p => p.category))];
-    const categoryMap = new Map<string, string>();
-
-    for (const categoryName of uniqueCategories) {
-      // Check if category already exists
-      let category = categories.find(c => c.name === categoryName);
-      
-      if (!category) {
-        // Create new category
-        const result = await createCategoryForCafe(branchId, {
-          name: categoryName,
-          description: '',
-          icon: '',
-          color: '',
-          sort_order: categories.length,
-          is_active: true,
-        });
-        
-        if (result.ok) {
-          category = result.data;
-          setCategories([...categories, category]);
-        } else {
-          console.error(`Kategori oluşturma hatası: ${categoryName}`);
-          continue;
-        }
-      }
-      
-      categoryMap.set(categoryName, category.id);
-    }
-
-    // Create products with their categories
-    for (const product of parsedProducts) {
-      const categoryId = categoryMap.get(product.category);
-      
-      if (!categoryId) {
-        console.error(`Kategori bulunamadı: ${product.category}`);
-        continue;
-      }
-
-      const input: CreateProductInput = {
-        branchId,
-        name: product.name,
-        description: product.description,
-        price: product.price,
-        category_id: categoryId,
-        image_url: selectedDefaultImage || '',
-        is_available: true,
-        is_featured: false,
-        sort_order: 0,
-      };
-
-      const result = await createProduct(input);
-      if (result.ok) {
-        setProducts([...products, result.data]);
-      }
-    }
-
-    setBulkText('');
-    setParsedProducts([]);
-    setProductDialogOpen(false);
-    alert("Ürünler başarıyla eklendi");
-  };
-
-  const addOcrProducts = async () => {
-    if (!branchId) {
-      alert("Kafe ID bulunamadı");
-      return;
-    }
-
-    // Create categories from OCR results if they don't exist
-    const uniqueCategories = [...new Set(ocrResults.map(p => p.category))];
-    const categoryMap = new Map<string, string>();
-
-    for (const categoryName of uniqueCategories) {
-      // Check if category already exists
-      let category = categories.find(c => c.name === categoryName);
-      
-      if (!category) {
-        // Create new category
-        const result = await createCategoryForCafe(branchId, {
-          name: categoryName,
-          description: '',
-          icon: '',
-          color: '',
-          sort_order: categories.length,
-          is_active: true,
-        });
-        
-        if (result.ok) {
-          category = result.data;
-          setCategories([...categories, category]);
-        } else {
-          console.error(`Kategori oluşturma hatası: ${categoryName}`);
-          continue;
-        }
-      }
-      
-      categoryMap.set(categoryName, category.id);
-    }
-
-    // Create products with their categories
-    for (const product of ocrResults) {
-      const categoryId = categoryMap.get(product.category);
-      
-      if (!categoryId) {
-        console.error(`Kategori bulunamadı: ${product.category}`);
-        continue;
-      }
-
-      const input: CreateProductInput = {
-        branchId,
-        name: product.name,
-        description: product.description,
-        price: product.price,
-        category_id: categoryId,
-        image_url: selectedDefaultImage || '',
-        is_available: true,
-        is_featured: false,
-        sort_order: 0,
-      };
-
-      const result = await createProduct(input);
-      if (result.ok) {
-        setProducts([...products, result.data]);
-      }
-    }
-
-    setOcrImage(null);
-    setOcrResults([]);
-    setProductDialogOpen(false);
-    alert("Ürünler başarıyla eklendi");
-  };
-
   if (!branchId) {
     return (
       <div className="container mx-auto px-4 py-8">
@@ -944,7 +526,7 @@ function AdminMenuContent() {
   }
 
   return (
-    <div className="container mx-auto px-4 py-8" style={{ minHeight: '100vh', backgroundColor: '#f8fafc', overflowX: 'hidden' }}>
+    <div style={{ overflowX: 'hidden' }}>
       <div className="mb-8">
         <h1 className="text-3xl font-bold" style={{ color: '#1e293b' }}>Menü Yönetimi</h1>
       </div>
@@ -1405,18 +987,17 @@ function AdminMenuContent() {
                     <Input
                       id="image_upload"
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp"
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         if (!file) return;
                         
-                        setUploadedFile(file);
                         setIsUploading(true);
                         
-                        const result = await uploadFileToStorage(file);
+                        const result = await uploadFileToStorage(file, branchId || '');
                         setIsUploading(false);
                         
-                        if (result.ok && result.url) {
+                        if (result.ok) {
                           setProductForm({ ...productForm, image_url: result.url });
                         } else {
                           alert('Görsel yüklenemedi: ' + result.error);
@@ -1442,14 +1023,23 @@ function AdminMenuContent() {
                     placeholder="https://example.com/image.jpg"
                   />
                 </div>
+                <div>
+                  <Label htmlFor="department">Nerede hazırlanıyor?</Label>
+                  <select id="department" value={productForm.department} className="h-10 w-full rounded-md border border-input bg-background px-3"
+                    onChange={(e) => setProductForm({ ...productForm, department: e.target.value })}>
+                    <option value="kitchen">Mutfak</option>
+                    <option value="bar">Bar</option>
+                  </select>
+                </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <Label htmlFor="stock">Stok (Boş bırakılırsa sınırsız)</Label>
                     <Input
                       id="stock"
                       type="number"
-                      value={productForm.stock || ''}
-                      onChange={(e) => setProductForm({ ...productForm, stock: e.target.value ? parseInt(e.target.value) : null })}
+                      min="0"
+                      value={productForm.stock ?? ''}
+                      onChange={(e) => setProductForm({ ...productForm, stock: e.target.value === '' ? null : Math.max(0, parseInt(e.target.value) || 0) })}
                       placeholder="Sınırsız için boş bırakın"
                     />
                   </div>
@@ -1567,6 +1157,50 @@ function AdminMenuContent() {
             </Button>
           </div>
 
+          <Dialog open={couponDialogOpen} onOpenChange={setCouponDialogOpen}>
+            <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>Yeni Kupon</DialogTitle>
+                <DialogDescription>Müşteri bu kodu sepette girer</DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleCouponSubmit} className="space-y-4">
+                <div>
+                  <Label htmlFor="coupon_code">Kupon kodu</Label>
+                  <Input id="coupon_code" value={couponForm.code} required maxLength={50} placeholder="Örn: HOSGELDIN"
+                    onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })} />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label htmlFor="coupon_type">İndirim türü</Label>
+                    <select id="coupon_type" value={couponForm.discountType} className="h-10 w-full rounded-md border border-input bg-background px-3"
+                      onChange={(e) => setCouponForm({ ...couponForm, discountType: e.target.value as 'fixed' | 'percentage' })}>
+                      <option value="fixed">Tutar (₺)</option>
+                      <option value="percentage">Yüzde (%)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <Label htmlFor="coupon_value">İndirim</Label>
+                    <Input id="coupon_value" type="number" required min="0.01" step="0.01" max={couponForm.discountType === 'percentage' ? 100 : undefined}
+                      value={couponForm.discountValue || ''} onChange={(e) => setCouponForm({ ...couponForm, discountValue: Number(e.target.value) })} />
+                  </div>
+                  <div>
+                    <Label htmlFor="coupon_min">En az sepet tutarı</Label>
+                    <Input id="coupon_min" type="number" min="0" step="0.01" placeholder="Yok"
+                      value={couponForm.minOrderAmount || ''} onChange={(e) => setCouponForm({ ...couponForm, minOrderAmount: Number(e.target.value) })} />
+                  </div>
+                  <div>
+                    <Label htmlFor="coupon_limit">Kullanım sınırı</Label>
+                    <Input id="coupon_limit" type="number" min="0" step="1" placeholder="Sınırsız"
+                      value={couponForm.usageLimit || ''} onChange={(e) => setCouponForm({ ...couponForm, usageLimit: Number(e.target.value) })} />
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button type="submit">Kuponu Oluştur</Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+
           <Card style={{ backgroundColor: '#ffffff', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
             <CardHeader style={{ borderBottom: '1px solid #e5e7eb', paddingBottom: '16px' }}>
               <CardTitle style={{ fontSize: '18px', fontWeight: 'bold', color: '#1e293b' }}>Kuponlar</CardTitle>
@@ -1603,7 +1237,7 @@ function AdminMenuContent() {
                           }}>
                             {coupon.discount_type === 'fixed' ? 'Sabit' : 'Yüzde'}
                           </Badge>
-                          <span className="ml-2">{coupon.discount_value}</span>
+                          <span className="ml-2">{coupon.discount_type === 'fixed' ? `${coupon.discount_amount} ₺` : `%${coupon.discount_amount}`}</span>
                         </TableCell>
                         <TableCell>
                           <Badge style={{ 

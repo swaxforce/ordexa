@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import * as XLSX from 'xlsx';
+import { parseMenuLine, parsePrice, parseStock } from '@/lib/utils/menuParse';
 
 interface MenuImporterProps {
   branchId: string;
@@ -62,6 +62,8 @@ export function MenuImporter({ branchId, onImportComplete }: MenuImporterProps) 
     setIsProcessing(true);
 
     try {
+      // Büyük kütüphane, yalnız dosya seçilince insin
+      const XLSX = await import('xlsx');
       const data = await file.arrayBuffer();
       const workbook = XLSX.read(data, { type: 'array', codepage: 65001 });
       const sheetName = workbook.SheetNames[0];
@@ -72,10 +74,10 @@ export function MenuImporter({ branchId, onImportComplete }: MenuImporterProps) 
       jsonData.slice(1).forEach((row, index) => {
         if (row.length >= 2) {
           const productName = row[0]?.toString() || '';
-          const price = parseFloat(row[1]?.toString()) || 0;
+          const price = parsePrice(row[1]);
           const category = row[2]?.toString() || predictCategory(productName);
           const department = row[3]?.toString()?.toLowerCase() === 'bar' ? 'bar' : 'kitchen';
-          const stock = row[4] ? parseInt(row[4]?.toString()) : null;
+          const stock = parseStock(row[4]);
 
           if (productName && price > 0) {
             const icon = predictIcon(productName);
@@ -138,7 +140,7 @@ export function MenuImporter({ branchId, onImportComplete }: MenuImporterProps) 
         setParsedProducts(products);
         setShowConfirmation(true);
       } else {
-        alert('Görüntü işleme hatası');
+        alert(result.error || 'Görüntü işleme hatası');
       }
     } catch (error) {
       console.error('Vision API error:', error);
@@ -255,9 +257,7 @@ export function MenuImporter({ branchId, onImportComplete }: MenuImporterProps) 
       const products: ParsedProduct[] = [];
 
       lines.forEach((line, index) => {
-        const priceMatch = line.match(/(\d+\.?\d*)\s*(?:TL|₺)?$/);
-        const price = priceMatch ? parseFloat(priceMatch[1]) : 0;
-        const productName = line.replace(/\d+\.?\d*\s*(?:TL|₺)?$/, '').trim();
+        const { name: productName, price } = parseMenuLine(line);
 
         if (productName && price > 0) {
           const category = predictCategory(productName);
@@ -331,8 +331,6 @@ export function MenuImporter({ branchId, onImportComplete }: MenuImporterProps) 
     setIsProcessing(true);
 
     try {
-      const uniqueCategories = [...new Set(parsedProducts.map(p => p.kategori))];
-      
       const response = await fetch('/api/menu-import/bulk', {
         method: 'POST',
         headers: {
@@ -340,7 +338,6 @@ export function MenuImporter({ branchId, onImportComplete }: MenuImporterProps) 
         },
         body: JSON.stringify({
           branchId,
-          categories: uniqueCategories,
           products: parsedProducts,
         }),
       });

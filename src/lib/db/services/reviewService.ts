@@ -4,15 +4,6 @@ import { ServiceResult, ServiceError } from '../types';
 
 type ReviewRow = Database['public']['Tables']['reviews']['Row'];
 
-export interface CreateReviewInput {
-  cafeId?: string; // support legacy key
-  branchId?: string;
-  orderId?: string;
-  tableId?: string;
-  rating: number;
-  comment?: string;
-}
-
 /**
  * Get reviews for a branch
  */
@@ -35,39 +26,6 @@ export async function getReviewsByCafe(branchId: string): Promise<ServiceResult<
   }
 
   return { ok: true, data: data || [] };
-}
-
-/**
- * Create a new review
- */
-export async function createReview(input: CreateReviewInput): Promise<ServiceResult<ReviewRow>> {
-  const supabase = createClient();
-  const targetBranchId = input.branchId || input.cafeId;
-
-  if (!targetBranchId) {
-    return { ok: false, error: { code: 'VALIDATION_ERROR', message: 'Branch ID is required' } };
-  }
-
-  const { data, error } = await supabase
-    .from('reviews')
-    .insert({
-      branch_id: targetBranchId,
-      rating: input.rating,
-      comment: input.comment || null,
-    })
-    .select()
-    .single();
-
-  if (error) {
-    const serviceError: ServiceError = {
-      code: 'DATABASE_ERROR',
-      message: 'Değerlendirme oluşturulamadı',
-      details: error.message,
-    };
-    return { ok: false, error: serviceError };
-  }
-
-  return { ok: true, data };
 }
 
 /**

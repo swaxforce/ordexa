@@ -1,20 +1,18 @@
 'use client';
 
 import { useState, Suspense } from 'react';
-import { useRouter } from 'next/navigation';
 import { login, LoginInput } from '@/lib/db/services/authService';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import '@/app/globals.css';
 
 export const dynamic = 'force-dynamic';
 
 function LoginContent() {
-  const router = useRouter();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,59 +21,16 @@ function LoginContent() {
     setLoading(true);
     setError(null);
 
-    const input: LoginInput = {
-      username,
-      password,
-    };
-
+    const input: LoginInput = { username, password };
     const result = await login(input);
 
     if (result.ok) {
-      const data = result.data;
-      
-      // If branch login, ensure admin profile exists
-      if (data.role === 'branch_admin' && data.branchId) {
-        try {
-          const setupResponse = await fetch('/api/auth/setup-admin', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 
-              branchId: data.branchId,
-              email: 'admin@admin.com',
-              password: password
-            })
-          });
-          
-          if (!setupResponse.ok) {
-            const errorData = await setupResponse.json();
-            console.error('Admin setup failed:', errorData);
-            setError('Admin profili oluşturulamadı, lütfen veritabanı bağlantısını kontrol edin');
-            setLoading(false);
-            return;
-          }
-        } catch (setupError) {
-          console.error('Admin setup error:', setupError);
-          setError('Admin profili oluşturulamadı, lütfen veritabanı bağlantısını kontrol edin');
-          setLoading(false);
-          return;
-        }
-      }
-      
-      // Set auth cookie
-      document.cookie = `auth-token=${data.branchId || 'super_admin'}; path=/; max-age=86400`;
-      
-      // Redirect based on role
-      if (data.role === 'super_admin') {
-        router.push('/admin/super');
-      } else if (data.role === 'branch_admin' && data.branchId) {
-        router.push(`/admin/orders?branch_id=${data.branchId}`);
-      } else {
-        router.push('/admin/orders');
-      }
-    } else {
-      setError(result.error.message);
+      // Tam yükleme: middleware yeni oturum çerezini görsün
+      window.location.assign(result.data.home);
+      return;
     }
 
+    setError(result.error.message);
     setLoading(false);
   };
 
@@ -91,8 +46,11 @@ function LoginContent() {
         <CardContent>
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <Label>Kullanıcı Adı / Kafe Slug</Label>
+              <Label htmlFor="username">Kullanıcı Adı</Label>
               <Input
+                id="username"
+                autoComplete="username"
+                autoCapitalize="none"
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -101,9 +59,17 @@ function LoginContent() {
               />
             </div>
             <div>
-              <Label>Şifre</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password">Şifre</Label>
+                <button type="button" aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}
+                  className="-my-2 px-1 py-2 text-sm text-muted-foreground underline">
+                  {showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
+                </button>
+              </div>
               <Input
-                type="password"
+                id="password"
+                autoComplete="current-password"
+                type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
@@ -111,7 +77,7 @@ function LoginContent() {
               />
             </div>
             {error && (
-              <div className="text-sm text-destructive bg-destructive/10 p-3 rounded">
+              <div role="alert" className="text-sm text-destructive bg-destructive/10 p-3 rounded">
                 {error}
               </div>
             )}

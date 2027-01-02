@@ -14,10 +14,6 @@ export interface CreateCampaignInput {
   discount_price?: number;
   is_active?: boolean;
   sort_order?: number;
-  products?: Array<{
-    product_id: string;
-    discount_price?: number;
-  }>;
 }
 
 export interface UpdateCampaignInput {
@@ -25,12 +21,9 @@ export interface UpdateCampaignInput {
   description?: string | null;
   image_url?: string | null;
   icon?: string;
+  discount_price?: number;
   is_active?: boolean;
   sort_order?: number;
-  products?: Array<{
-    product_id: string;
-    discount_price?: number;
-  }>;
 }
 
 /**
@@ -79,6 +72,9 @@ export async function createCampaign(input: CreateCampaignInput): Promise<Servic
       title: input.title,
       description: input.description || null,
       image_url: input.image_url || null,
+      icon: input.icon || '🎉',
+      discount_price: input.discount_price || null,
+      sort_order: input.sort_order || 0,
       is_active: input.is_active !== undefined ? input.is_active : true,
     })
     .select()
@@ -104,7 +100,7 @@ export async function updateCampaign(campaignId: string, input: UpdateCampaignIn
 
   const { data, error } = await supabase
     .from('campaigns')
-    .update(input as any)
+    .update(input)
     .eq('id', campaignId)
     .select()
     .single();

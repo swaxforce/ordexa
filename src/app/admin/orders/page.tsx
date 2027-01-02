@@ -3,12 +3,11 @@
 import React, { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import {
-  getOrdersByCafe,
+  getOpenOrders,
+  getClosedOrders,
   updateOrderStatusForCafe,
-  updatePaymentStatusForCafe,
-  archiveOrderToHistory,
-  updateMonthlyRevenue,
-  getOrderHistoryByCafe,
+  closeOrder,
+  moveOrderToTable,
   bulkDeleteOrders,
   OrderAdminSelect
 } from '@/lib/db/services/orderService';
@@ -17,7 +16,7 @@ import {
   TableAdminSelect 
 } from '@/lib/db/services/tableService';
 import { getAverageRating } from '@/lib/db/services/reviewService';
-import { ORDER_STATUSES, PAYMENT_STATUSES } from '@/lib/db/validators/order.schema';
+import { ORDER_STATUSES } from '@/lib/db/validators/order.schema';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -26,16 +25,28 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { createClient } from '@/lib/supabase/client';
-// import { useToastClient } from '@/hooks/use-toast';
+import { useBranchRealtime } from '@/hooks/useBranchRealtime';
+import { escapeHtml } from '@/lib/utils/html';
 
 export const dynamic = 'force-dynamic';
+
+const STATUS_LABELS: Record<string, string> = {
+  pending: 'Yeni', confirmed: 'Onaylandı', preparing: 'Hazırlanıyor', ready: 'Hazır',
+  served: 'Servis edildi', completed: 'Tamamlandı', cancelled: 'İptal',
+};
+
+/** Fişte siparişin kendi KDV oranı yazar; oran sonradan değişse de eski fiş bozulmaz. */
+const taxRateOf = (order: OrderAdminSelect) => {
+  const base = order.total_amount - (order.discount_amount || 0);
+  return base > 0 ? Math.round((order.tax_amount / base) * 100) : 0;
+};
 
 function AdminOrdersContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const branchId = searchParams.get('branch_id');
   const [orders, setOrders] = useState<OrderAdminSelect[]>([]);
+  const [closedToday, setClosedToday] = useState<OrderAdminSelect[]>([]);
   const [tables, setTables] = useState<TableAdminSelect[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,28 +71,25 @@ function AdminOrdersContent() {
       return;
     }
 
-    setLoading(true);
-    
-    const [ordersResult, tablesResult, ratingResult] = await Promise.all([
-      getOrdersByCafe(branchId),
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const [ordersResult, closedResult, tablesResult, ratingResult] = await Promise.all([
+      getOpenOrders(branchId),
+      getClosedOrders(branchId, { since: today, limit: 1000 }),
       getTablesByCafe(branchId),
       getAverageRating(branchId),
     ]);
-    
+
     if (ordersResult.ok) {
       setOrders(ordersResult.data);
+      setError(null);
     } else {
-      setError(`${ordersResult.error.message}`);
+      setError(ordersResult.error.message);
     }
-    
-    if (tablesResult.ok) {
-      setTables(tablesResult.data);
-    }
-    
-    if (ratingResult.ok) {
-      setAverageRating(ratingResult.data);
-    }
-    
+    if (closedResult.ok) setClosedToday(closedResult.data);
+    if (tablesResult.ok) setTables(tablesResult.data);
+    if (ratingResult.ok) setAverageRating(ratingResult.data);
+
     setLoading(false);
   }, [branchId]);
 
@@ -89,13 +97,18 @@ function AdminOrdersContent() {
     fetchData();
   }, [fetchData]);
 
+  useBranchRealtime(branchId, ['orders'], (_table, event) => {
+    if (event === 'INSERT') new Audio('/sounds/bell.ogg').play().catch(() => {});
+    fetchData();
+  });
+
   // Fetch order history when tab changes to history
   useEffect(() => {
     async function fetchHistory() {
       if (!branchId || activeTab !== 'history') return;
 
       setHistoryLoading(true);
-      const historyResult = await getOrderHistoryByCafe(branchId, 100);
+      const historyResult = await getClosedOrders(branchId);
       if (historyResult.ok) {
         setOrderHistory(historyResult.data);
       }
@@ -105,35 +118,21 @@ function AdminOrdersContent() {
     fetchHistory();
   }, [branchId, activeTab]);
 
-  // Calculate daily product sales
+  // Bugün kapanan siparişlerden günlük özet
+  const salesToday = closedToday.filter(order => order.status === ORDER_STATUSES.COMPLETED);
   const dailyProductSales = React.useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    
     const productMap = new Map<string, { productName: string; quantity: number; totalAmount: number }>();
-    
-    orders.forEach(order => {
-      const orderDate = new Date(order.created_at);
-      if (orderDate >= today && order.status === 'completed' && order.items) {
-        order.items.forEach((item: any) => {
-          const existing = productMap.get(item.product_id);
-          if (existing) {
-            existing.quantity += item.quantity;
-            existing.totalAmount += item.total_price;
-          } else {
-            productMap.set(item.product_id, {
-              productName: item.product_name || item.product_id,
-              quantity: item.quantity,
-              totalAmount: item.total_price
-            });
-          }
-        });
-      }
+    closedToday.filter(order => order.status === ORDER_STATUSES.COMPLETED).forEach(order => {
+      order.items.forEach((item) => {
+        const key = item.product_id || item.product_name;
+        const row = productMap.get(key) || { productName: item.product_name, quantity: 0, totalAmount: 0 };
+        row.quantity += item.quantity;
+        row.totalAmount += item.total_price;
+        productMap.set(key, row);
+      });
     });
-    
     return Array.from(productMap.values()).sort((a, b) => b.totalAmount - a.totalAmount);
-  }, [orders]);
-
+  }, [closedToday]);
 
   const handleStatusUpdate = async (orderId: string, newStatus: string) => {
     if (!branchId) {
@@ -141,78 +140,35 @@ function AdminOrdersContent() {
       return;
     }
 
+    if (newStatus === ORDER_STATUSES.CANCELLED && !confirm('Bu siparişi iptal etmek istediğinizden emin misiniz?')) return;
+
     setUpdatingOrderId(orderId);
-    const result = await updateOrderStatusForCafe(branchId, orderId, { status: newStatus });
-
-    if (result.ok) {
-      // If order is cancelled, archive to history and remove from active list
-      if (newStatus === ORDER_STATUSES.CANCELLED) {
-        const order = orders.find(o => o.id === orderId);
-        if (order) {
-          await archiveOrderToHistory(orderId, ORDER_STATUSES.CANCELLED, order.payment_method || undefined, order.payment_status || undefined);
-        }
-        // Remove cancelled order from active orders list
-        setOrders(orders.filter(order => order.id !== orderId));
-      } else {
-        setOrders(orders.map(order =>
-          order.id === orderId ? { ...order, status: newStatus } : order
-        ));
-      }
-    } else {
-      alert(result.error.message);
-    }
-
+    const result = await updateOrderStatusForCafe(branchId, orderId, newStatus);
+    if (!result.ok) alert(result.error.message);
+    await fetchData();
     setUpdatingOrderId(null);
   };
 
   const handleTableChange = async () => {
     if (!branchId || !selectedOrder || !newTableId) {
-      alert("Eksik bilgi");
+      alert("Lütfen yeni masayı seçin");
       return;
     }
 
-    // Note: This would require a new service function to update table_id
-    // For now, we'll alert that this feature needs backend support
-    alert("Masa değiştirme özelliği için backend güncellemesi gerekli");
+    const result = await moveOrderToTable(branchId, selectedOrder.id, newTableId);
+    if (!result.ok) alert(result.error.message);
+    await fetchData();
     setTableChangeModalOpen(false);
     setNewTableId(null);
   };
 
   const handlePayment = async () => {
-    if (!branchId || !selectedOrder) {
-      alert("Eksik bilgi");
-      return;
-    }
+    if (!selectedOrder) return;
 
     setUpdatingOrderId(selectedOrder.id);
-
-    // Update payment status and complete order
-    const result = await updatePaymentStatusForCafe(branchId, selectedOrder.id, {
-      payment_status: PAYMENT_STATUSES.PAID,
-      payment_method: paymentMethod,
-    });
-
-    if (result.ok) {
-      // Also update order status to completed
-      const statusResult = await updateOrderStatusForCafe(branchId, selectedOrder.id, {
-        status: ORDER_STATUSES.COMPLETED,
-      });
-
-      if (statusResult.ok) {
-        // Archive order to history
-        await archiveOrderToHistory(selectedOrder.id, ORDER_STATUSES.COMPLETED, paymentMethod, PAYMENT_STATUSES.PAID);
-
-        // Update monthly revenue
-        await updateMonthlyRevenue(branchId, selectedOrder.final_amount);
-
-        // Remove completed order from active orders list
-        setOrders(orders.filter(order => order.id !== selectedOrder.id));
-        alert("Ödeme alındı ve hesap kapatıldı");
-      }
-    } else {
-      alert(result.error.message);
-    }
-    
+    const result = await closeOrder(selectedOrder.id, paymentMethod);
+    if (!result.ok) alert(result.error.message);
+    await fetchData();
     setUpdatingOrderId(null);
     setPaymentModalOpen(false);
     setSelectedOrder(null);
@@ -258,14 +214,6 @@ function AdminOrdersContent() {
     setSelectedOrders(newSelected);
   };
 
-  const toggleAllOrders = () => {
-    if (selectedOrders.size === orders.length) {
-      setSelectedOrders(new Set());
-    } else {
-      setSelectedOrders(new Set(orders.map(o => o.id)));
-    }
-  };
-
   const handlePrintReceipt = () => {
     if (!selectedOrder) return;
     
@@ -273,13 +221,13 @@ function AdminOrdersContent() {
       <div style="font-family: monospace; width: 80mm; margin: 0 auto; padding: 10px;">
         <h2 style="text-align: center; margin-bottom: 20px;">ADİSYON FİŞİ</h2>
         <div style="border-bottom: 1px dashed #000; margin-bottom: 10px;"></div>
-        <p><strong>Sipariş No:</strong> ${selectedOrder.order_number}</p>
+        <p><strong>Sipariş No:</strong> ${escapeHtml(selectedOrder.order_number)}</p>
+        <p><strong>Masa:</strong> ${escapeHtml(selectedOrder.table_label)}</p>
         <p><strong>Tarih:</strong> ${new Date(selectedOrder.created_at).toLocaleString('tr-TR')}</p>
-        <p><strong>Durum:</strong> ${selectedOrder.status}</p>
         <div style="border-bottom: 1px dashed #000; margin: 10px 0;"></div>
         ${selectedOrder.items?.map(item => `
           <div style="display: flex; justify-content: space-between;">
-            <span>${item.quantity}x ${item.product_name}</span>
+            <span>${item.quantity}x ${escapeHtml(item.product_name)}</span>
             <span>${(item.unit_price * item.quantity).toFixed(2)} ₺</span>
           </div>
         `).join('') || ''}
@@ -288,17 +236,21 @@ function AdminOrdersContent() {
           <span>Ara Toplam:</span>
           <span>${selectedOrder.total_amount.toFixed(2)} ₺</span>
         </div>
-        <div style="display: flex; justify-content: space-between;">
-          <span>KDV (%18):</span>
+        ${selectedOrder.discount_amount > 0 ? `<div style="display: flex; justify-content: space-between;">
+          <span>İndirim:</span>
+          <span>-${selectedOrder.discount_amount.toFixed(2)} ₺</span>
+        </div>` : ''}
+        ${selectedOrder.tax_amount > 0 ? `<div style="display: flex; justify-content: space-between;">
+          <span>KDV (%${taxRateOf(selectedOrder)}):</span>
           <span>${selectedOrder.tax_amount.toFixed(2)} ₺</span>
-        </div>
+        </div>` : ''}
         <div style="display: flex; justify-content: space-between; font-weight: bold; font-size: 1.2em; margin-top: 10px;">
           <span>TOPLAM:</span>
           <span>${selectedOrder.final_amount.toFixed(2)} ₺</span>
         </div>
         ${selectedOrder.special_requests ? `
           <div style="border-top: 1px dashed #000; margin: 10px 0; padding-top: 10px;">
-            <p><strong>Özel İstek:</strong> ${selectedOrder.special_requests}</p>
+            <p><strong>Özel İstek:</strong> ${escapeHtml(selectedOrder.special_requests)}</p>
           </div>
         ` : ''}
         <div style="border-top: 1px dashed #000; margin: 20px 0; padding-top: 10px; text-align: center;">
@@ -312,7 +264,7 @@ function AdminOrdersContent() {
       printWindow.document.write(`
         <html>
           <head>
-            <title>Ordexa Fişi - ${selectedOrder.order_number}</title>
+            <title>Ordexa Fişi - ${escapeHtml(selectedOrder.order_number)}</title>
             <style>
               body { margin: 0; padding: 20px; }
               @media print {
@@ -328,32 +280,9 @@ function AdminOrdersContent() {
     }
   };
 
-  // Calculate daily revenue and statistics
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const todayOrders = orders.filter(order => 
-    order.status === ORDER_STATUSES.COMPLETED && 
-    new Date(order.created_at) >= today
-  );
-  const dailyRevenue = todayOrders.reduce((sum, order) => sum + order.final_amount, 0);
-  const dailyOrderCount = todayOrders.length;
-
-  // Calculate best selling product
-  const productSales: Record<string, { name: string; count: number; revenue: number }> = {};
-  orders.forEach(order => {
-    if (order.items) {
-      order.items.forEach(item => {
-        const productName = item.product_name || 'Unknown';
-        if (!productSales[productName]) {
-          productSales[productName] = { name: productName, count: 0, revenue: 0 };
-        }
-        productSales[productName].count += item.quantity;
-        productSales[productName].revenue += item.unit_price * item.quantity;
-      });
-    }
-  });
-
-  const bestSellingProduct = Object.values(productSales).sort((a, b) => b.count - a.count)[0] || null;
+  const dailyRevenue = salesToday.reduce((sum, order) => sum + order.final_amount, 0);
+  const dailyOrderCount = salesToday.length;
+  const bestSellingProduct = [...dailyProductSales].sort((a, b) => b.quantity - a.quantity)[0] || null;
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -363,6 +292,8 @@ function AdminOrdersContent() {
         return 'bg-red-500';
       case ORDER_STATUSES.READY:
         return 'bg-blue-500';
+      case ORDER_STATUSES.SERVED:
+        return 'bg-teal-600';
       case ORDER_STATUSES.PREPARING:
         return 'bg-yellow-500';
       case ORDER_STATUSES.CONFIRMED:
@@ -391,7 +322,7 @@ function AdminOrdersContent() {
         ];
       case ORDER_STATUSES.READY:
         return [
-          { label: 'Tamamlandı', status: ORDER_STATUSES.COMPLETED, variant: 'default' as const, color: 'bg-green-500' },
+          { label: 'Servis edildi', status: ORDER_STATUSES.SERVED, variant: 'default' as const, color: 'bg-green-500' },
           { label: 'İptal', status: ORDER_STATUSES.CANCELLED, variant: 'destructive' as const, color: 'bg-destructive' },
         ];
       case ORDER_STATUSES.COMPLETED:
@@ -511,7 +442,7 @@ function AdminOrdersContent() {
         <Card className="bg-gradient-to-br from-purple-50 to-purple-100 border-purple-200">
           <CardHeader className="pb-2">
             <CardDescription className="text-purple-700">Aktif Siparişler</CardDescription>
-            <CardTitle className="text-3xl font-bold text-purple-700">{orders.filter(o => o.status !== ORDER_STATUSES.COMPLETED && o.status !== ORDER_STATUSES.CANCELLED).length}</CardTitle>
+            <CardTitle className="text-3xl font-bold text-purple-700">{orders.length}</CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-sm text-purple-600">Şu anki aktif siparişler</p>
@@ -521,10 +452,10 @@ function AdminOrdersContent() {
         <Card className="bg-gradient-to-br from-orange-50 to-orange-100 border-orange-200">
           <CardHeader className="pb-2">
             <CardDescription className="text-orange-700">En Çok Satan</CardDescription>
-            <CardTitle className="text-xl font-bold text-orange-700 truncate">{bestSellingProduct?.name || 'Veri yok'}</CardTitle>
+            <CardTitle className="text-xl font-bold text-orange-700 truncate">{bestSellingProduct?.productName || 'Veri yok'}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-sm text-orange-600">{bestSellingProduct ? `${bestSellingProduct.count} adet satıldı` : 'Henüz satış yok'}</p>
+            <p className="text-sm text-orange-600">{bestSellingProduct ? `Bugün ${bestSellingProduct.quantity} adet` : 'Henüz satış yok'}</p>
           </CardContent>
         </Card>
 
@@ -618,8 +549,8 @@ function AdminOrdersContent() {
                 {orderHistory.map((order) => (
                   <TableRow key={order.id}>
                     <TableCell className="font-medium">#{order.order_number}</TableCell>
-                    <TableCell>{new Date(order.completed_at).toLocaleString('tr-TR')}</TableCell>
-                    <TableCell>{order.table_id ? `Masa ${order.table_id.toString().slice(-4)}` : '-'}</TableCell>
+                    <TableCell>{new Date(order.completed_at || order.created_at).toLocaleString('tr-TR')}</TableCell>
+                    <TableCell>{order.table_label}</TableCell>
                     <TableCell>{order.final_amount.toFixed(2)} ₺</TableCell>
                     <TableCell>
                       <Badge className={order.status === 'completed' ? 'bg-green-500' : 'bg-red-500'}>
@@ -640,7 +571,7 @@ function AdminOrdersContent() {
       <>
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Canlı Mutfak Paneli</h1>
+          <h2 className="text-2xl font-bold">Açık Siparişler</h2>
           <p className="text-muted-foreground">Toplam {orders.length} aktif sipariş</p>
         </div>
         <div className="flex items-center gap-2">
@@ -680,13 +611,13 @@ function AdminOrdersContent() {
                     />
                     <div>
                       <CardTitle className="text-white">Sipariş #{order.order_number}</CardTitle>
-                      <CardDescription className="text-white/80">
-                        {new Date(order.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
+                      <CardDescription className="text-white">
+                        {order.table_label} • {new Date(order.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
                       </CardDescription>
                     </div>
                   </div>
                   <Badge className="bg-white text-black">
-                    {order.status}
+                    {STATUS_LABELS[order.status] || order.status}
                   </Badge>
                 </div>
               </CardHeader>
@@ -704,6 +635,10 @@ function AdminOrdersContent() {
                   ))}
                 </div>
                 
+                {order.special_requests && (
+                  <p className="mb-4 break-words rounded-lg bg-yellow-50 p-3 text-sm text-stone-900"><strong>Özel istek:</strong> {order.special_requests}</p>
+                )}
+
                 <div className="border-t pt-4 mb-6">
                   <div className="flex justify-between text-lg font-bold">
                     <span>Toplam</span>
@@ -781,8 +716,8 @@ function AdminOrdersContent() {
                 <p><strong>Sipariş No:</strong> {selectedOrder.order_number}</p>
                 <p><strong>Tarih:</strong> {new Date(selectedOrder.created_at).toLocaleString('tr-TR')}</p>
                 <p><strong>Saat:</strong> {new Date(selectedOrder.created_at).toLocaleTimeString('tr-TR')}</p>
-                <p><strong>Masa:</strong> {selectedOrder.table_id ? `Masa ${selectedOrder.table_id.toString().slice(-4)}` : 'Belirtilmemiş'}</p>
-                <p><strong>Durum:</strong> {selectedOrder.status}</p>
+                <p><strong>Masa:</strong> {selectedOrder.table_label}</p>
+                <p><strong>Durum:</strong> {STATUS_LABELS[selectedOrder.status] || selectedOrder.status}</p>
               </div>
               {selectedOrder.items?.map((item, index) => (
                 <div key={index} className="flex justify-between">
@@ -795,10 +730,18 @@ function AdminOrdersContent() {
                   <span>Ara Toplam:</span>
                   <span>{selectedOrder.total_amount.toFixed(2)} ₺</span>
                 </div>
-                <div className="flex justify-between">
-                  <span>KDV (%18):</span>
-                  <span>{selectedOrder.tax_amount.toFixed(2)} ₺</span>
-                </div>
+                {selectedOrder.discount_amount > 0 && (
+                  <div className="flex justify-between">
+                    <span>İndirim:</span>
+                    <span>-{selectedOrder.discount_amount.toFixed(2)} ₺</span>
+                  </div>
+                )}
+                {selectedOrder.tax_amount > 0 && (
+                  <div className="flex justify-between">
+                    <span>KDV (%{taxRateOf(selectedOrder)}):</span>
+                    <span>{selectedOrder.tax_amount.toFixed(2)} ₺</span>
+                  </div>
+                )}
                 <div className="flex justify-between font-bold text-lg mt-2">
                   <span>TOPLAM:</span>
                   <span>{selectedOrder.final_amount.toFixed(2)} ₺</span>
@@ -896,47 +839,6 @@ function AdminOrdersContent() {
     )}
     </div>
   );
-
-  {/* Sticky Bottom Navigation for Mobile */}
-  <div className="fixed bottom-0 left-0 right-0 bg-white border-t shadow-lg md:hidden z-50">
-    <div className="flex justify-around py-3">
-      <button
-        onClick={() => router.push(`/admin/orders?branch_id=${branchId}`)}
-        className="flex flex-col items-center gap-1 text-sm text-primary"
-      >
-        <span className="text-xl">📋</span>
-        <span>Siparişler</span>
-      </button>
-      <button
-        onClick={() => router.push(`/admin/tables?branch_id=${branchId}`)}
-        className="flex flex-col items-center gap-1 text-sm"
-      >
-        <span className="text-xl">🪑</span>
-        <span>Masalar</span>
-      </button>
-      <button
-        onClick={() => router.push(`/admin/kitchen?branch_id=${branchId}`)}
-        className="flex flex-col items-center gap-1 text-sm"
-      >
-        <span className="text-xl">🍳</span>
-        <span>Mutfak</span>
-      </button>
-      <button
-        onClick={() => router.push(`/admin/bar?branch_id=${branchId}`)}
-        className="flex flex-col items-center gap-1 text-sm"
-      >
-        <span className="text-xl">🍺</span>
-        <span>Bar</span>
-      </button>
-      <button
-        onClick={() => router.push(`/admin/analytics?branch_id=${branchId}`)}
-        className="flex flex-col items-center gap-1 text-sm"
-      >
-        <span className="text-xl">📊</span>
-        <span>Analitik</span>
-      </button>
-    </div>
-  </div>
 }
 
 export default function AdminOrdersPage() {

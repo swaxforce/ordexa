@@ -1,375 +1,63 @@
-'use server';
-
 import { createClient } from '@/lib/supabase/client';
-import { supabaseAdmin } from '@/lib/supabase/admin';
-import { Database } from '@/types/supabase';
-import { ServiceResult, ServiceError } from '../types';
-
-// Types
-type BranchRow = Database['public']['Tables']['branches']['Row'];
-type ProfileRow = Database['public']['Tables']['profiles']['Row'];
+import { ServiceResult } from '../types';
+import { usernameToEmail } from '@/lib/utils/username';
 
 export interface LoginInput {
   username: string;
   password: string;
 }
 
-export interface ChangePasswordInput {
-  cafeId: string;
-  currentPassword: string;
-  newPassword: string;
-}
-
-export interface CreateCafeInput {
-  slug: string;
-  name: string;
-  initialPassword?: string;
-}
-
-export interface LoginResult {
-  success: boolean;
-  role: 'super_admin' | 'branch_admin' | null;
-  branchId?: string;
-  branchSlug?: string;
-  firstLogin?: boolean;
-  profileId?: string;
-}
-
 /**
- * Login using Supabase Auth
+ * Giriş tarayıcıda yapılır: Supabase oturum çerezini burada yazar.
+ * (Sunucu işleminden yapılınca oturum hiç kaydedilmiyordu.)
  */
-export async function login(input: LoginInput): Promise<ServiceResult<LoginResult>> {
+export async function login(input: LoginInput): Promise<ServiceResult<{ home: string }>> {
   const supabase = createClient();
 
-  // If input doesn't look like an email, assume it is a slug and use legacy email mapping
-  let email = input.username;
-  if (!email.includes('@')) {
-    email = `${input.username.toLowerCase()}@cafe.local`;
-  }
+  const { error } = await supabase.auth.signInWithPassword({
+    email: usernameToEmail(input.username),
+    password: input.password,
+  });
 
-  try {
-    const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
-      email,
-      password: input.password,
-    });
-
-    if (authError || !authData.user) {
-      const serviceError: ServiceError = {
-        code: 'INVALID_CREDENTIALS',
-        message: 'Geçersiz kullanıcı adı veya şifre',
-        details: authError?.message || '',
-      };
-      return { ok: false, error: serviceError };
-    }
-
-    // Retrieve user profile
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', authData.user.id)
-      .single();
-
-    if (profileError || !profile) {
-      const serviceError: ServiceError = {
-        code: 'NOT_FOUND',
-        message: 'Kullanıcı profili bulunamadı',
-        details: profileError?.message || '',
-      };
-      return { ok: false, error: serviceError };
-    }
-
-    if (profile.role === 'super_admin' || profile.is_platform_admin) {
-      return {
-        ok: true,
-        data: {
-          success: true,
-          role: 'super_admin',
-          profileId: profile.id,
-        },
-      };
-    }
-
-    // Fetch user memberships to determine branch
-    const { data: memberships } = await supabase
-      .from('branch_memberships')
-      .select('branch_id, branches(slug)')
-      .eq('profile_id', profile.id)
-      .limit(1);
-
-    const membership = memberships?.[0];
-    const branchId = membership?.branch_id;
-    // @ts-ignore
-    const branchSlug = membership?.branches?.slug || '';
-
+  if (error) {
+    const invalid = error.status === 400;
     return {
-      ok: true,
-      data: {
-        success: true,
-        role: 'branch_admin',
-        branchId: branchId,
-        branchSlug: branchSlug,
-        firstLogin: false,
-        profileId: profile.id,
+      ok: false,
+      error: {
+        code: invalid ? 'INVALID_CREDENTIALS' : 'AUTH_ERROR',
+        message: invalid ? 'Geçersiz kullanıcı adı veya şifre' : 'Giriş yapılamadı, lütfen tekrar deneyin',
+        details: error.message,
       },
     };
-  } catch (error) {
-    console.error('Login error:', error);
-    const serviceError: ServiceError = {
-      code: 'DATABASE_ERROR',
-      message: error instanceof Error ? error.message : 'Giriş yapılamadı',
-      details: String(error),
-    };
-    return { ok: false, error: serviceError };
   }
+
+  const home = await getHomePath();
+  if (!home) {
+    await supabase.auth.signOut();
+    return { ok: false, error: { code: 'NO_BRANCH', message: 'Bu hesap bir kafeye bağlı değil' } };
+  }
+  return { ok: true, data: { home } };
 }
 
-/**
- * Change password for authenticated admin
- */
-export async function changePassword(input: ChangePasswordInput): Promise<ServiceResult<void>> {
+/** Oturumdaki kullanıcının açılış sayfası; oturum ya da yetki yoksa null. */
+export async function getHomePath(): Promise<string | null> {
   const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
 
-  try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    if (!sessionData?.session?.user) {
-      return {
-        ok: false,
-        error: {
-          code: 'UNAUTHORIZED',
-          message: 'Yetkisiz işlem',
-        },
-      };
-    }
+  const { data: profile } = await supabase
+    .from('profiles').select('is_platform_admin, is_active').eq('id', user.id).maybeSingle();
+  if (!profile?.is_active) return null;
+  if (profile.is_platform_admin) return '/admin/super';
 
-    const { error: updateError } = await supabase.auth.updateUser({
-      password: input.newPassword
-    });
-
-    if (updateError) {
-      return {
-        ok: false,
-        error: {
-          code: 'PASSWORD_UPDATE_FAILED',
-          message: updateError.message,
-        },
-      };
-    }
-
-    return { ok: true, data: undefined };
-  } catch (error) {
-    const serviceError: ServiceError = {
-      code: 'DATABASE_ERROR',
-      message: error instanceof Error ? error.message : 'Şifre güncellenemedi',
-      details: String(error),
-    };
-    return { ok: false, error: serviceError };
-  }
+  // RLS yalnız yetkili olunan şubeleri döndürür
+  const { data: branches } = await supabase
+    .from('branches').select('id').order('created_at', { ascending: true }).limit(1);
+  return branches?.[0] ? `/admin/orders?branch_id=${branches[0].id}` : null;
 }
 
-/**
- * Get all branches (mapped to cafes for legacy super admin)
- */
-export async function getAllCafes(): Promise<ServiceResult<BranchRow[]>> {
-  const supabase = createClient();
-
-  try {
-    const { data, error } = await supabase
-      .from('branches')
-      .select('*')
-      .is('settings->deleted_at', null) // Soft-delete check inside settings or regular column
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      throw error;
-    }
-
-    return { ok: true, data: data || [] };
-  } catch (error) {
-    const serviceError: ServiceError = {
-      code: 'DATABASE_ERROR',
-      message: error instanceof Error ? error.message : 'Şubeler getirilemedi',
-      details: String(error),
-    };
-    return { ok: false, error: serviceError };
-  }
-}
-
-/**
- * Create a new organization and branch (mapped to cafes for legacy admin)
- */
-export async function createCafe(input: CreateCafeInput): Promise<ServiceResult<BranchRow>> {
-  const supabase = createClient();
-
-  try {
-    // 1. Create a default organization
-    const { data: org, error: orgError } = await supabase
-      .from('organizations')
-      .insert({ name: `${input.name} Org` })
-      .select('id')
-      .single();
-
-    if (orgError || !org) {
-      throw new Error(`Failed to create organization: ${orgError?.message || ''}`);
-    }
-
-    // 2. Create the branch linked to organization
-    const { data: branch, error: branchError } = await supabase
-      .from('branches')
-      .insert({
-        organization_id: org.id,
-        name: input.name,
-        slug: input.slug,
-        is_active: true,
-        is_paid: true
-      })
-      .select()
-      .single();
-
-    if (branchError || !branch) {
-      throw new Error(`Failed to create branch: ${branchError?.message || ''}`);
-    }
-
-    return { ok: true, data: branch };
-  } catch (error) {
-    const serviceError: ServiceError = {
-      code: 'DATABASE_ERROR',
-      message: error instanceof Error ? error.message : 'Şube oluşturulamadı',
-      details: String(error),
-    };
-    return { ok: false, error: serviceError };
-  }
-}
-
-/**
- * Toggle branch status (active/inactive)
- */
-export async function toggleCafeStatus(branchId: string, isActive: boolean): Promise<ServiceResult<void>> {
-  const supabase = createClient();
-
-  try {
-    const { error } = await supabase
-      .from('branches')
-      .update({ is_active: isActive })
-      .eq('id', branchId);
-
-    if (error) throw error;
-
-    return { ok: true, data: undefined };
-  } catch (error) {
-    const serviceError: ServiceError = {
-      code: 'DATABASE_ERROR',
-      message: error instanceof Error ? error.message : 'Şube durumu güncellenemedi',
-      details: String(error),
-    };
-    return { ok: false, error: serviceError };
-  }
-}
-
-/**
- * Delete a branch
- */
-export async function deleteCafe(branchId: string): Promise<ServiceResult<void>> {
-  const supabase = createClient();
-
-  try {
-    const { error } = await supabase
-      .from('branches')
-      .update({ is_active: false })
-      .eq('id', branchId);
-
-    if (error) throw error;
-
-    return { ok: true, data: undefined };
-  } catch (error) {
-    const serviceError: ServiceError = {
-      code: 'DATABASE_ERROR',
-      message: error instanceof Error ? error.message : 'Şube silinemedi',
-      details: String(error),
-    };
-    return { ok: false, error: serviceError };
-  }
-}
-
-/**
- * Get branch by slug
- */
-export async function getCafeBySlug(slug: string): Promise<ServiceResult<BranchRow>> {
-  const supabase = createClient();
-
-  try {
-    const { data, error } = await supabase
-      .from('branches')
-      .select('*')
-      .eq('slug', slug)
-      .single();
-
-    if (error || !data) throw error || new Error('Not found');
-
-    return { ok: true, data };
-  } catch (error) {
-    const serviceError: ServiceError = {
-      code: 'NOT_FOUND',
-      message: error instanceof Error ? error.message : 'Şube bulunamadı',
-      details: String(error),
-    };
-    return { ok: false, error: serviceError };
-  }
-}
-
-/**
- * Create branch and link profile
- */
-export async function createCafeAndLinkProfile(
-  userId: string,
-  cafeName: string
-): Promise<ServiceResult<string>> {
-  try {
-    // Execute directly in JS since it's a server action
-    const supabase = createClient();
-    
-    const { data: org, error: orgError } = await supabase
-      .from('organizations')
-      .insert({ name: `${cafeName} Org` })
-      .select('id')
-      .single();
-
-    if (orgError || !org) throw orgError || new Error('Org create failed');
-
-    const slug = cafeName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const { data: branch, error: branchError } = await supabase
-      .from('branches')
-      .insert({
-        organization_id: org.id,
-        name: cafeName,
-        slug: slug,
-        is_active: true,
-        is_paid: true
-      })
-      .select('id')
-      .single();
-
-    if (branchError || !branch) throw branchError || new Error('Branch create failed');
-
-    // Create memberships
-    await supabase.from('organization_memberships').insert({
-      organization_id: org.id,
-      profile_id: userId,
-      role: 'owner'
-    });
-
-    await supabase.from('branch_memberships').insert({
-      branch_id: branch.id,
-      profile_id: userId,
-      role: 'manager'
-    });
-
-    return { ok: true, data: branch.id };
-  } catch (error) {
-    const serviceError: ServiceError = {
-      code: 'DATABASE_ERROR',
-      message: error instanceof Error ? error.message : 'Failed to create branch and link profile',
-      details: String(error),
-    };
-    return { ok: false, error: serviceError };
-  }
+export async function logout(): Promise<void> {
+  await createClient().auth.signOut();
+  // Tam yenileme: bellekteki veriler bir sonraki kullanıcıya kalmasın
+  window.location.assign('/admin/login');
 }

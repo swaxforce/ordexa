@@ -3,6 +3,8 @@
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter } from 'next/navigation';
 import { getAllBranches, createBranch, toggleBranchStatus, deleteBranch, CreateBranchInput } from '@/lib/db/services/branchService';
+import { logout } from '@/lib/db/services/authService';
+import { slugify } from '@/lib/utils/username';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -52,8 +54,8 @@ function SuperAdminContent() {
     setError(null);
 
     const input: CreateBranchInput = {
-      slug: branchForm.slug,
-      name: branchForm.name,
+      slug: slugify(branchForm.slug),
+      name: branchForm.name.trim(),
       initialPassword: branchForm.initialPassword,
     };
 
@@ -126,10 +128,6 @@ function SuperAdminContent() {
     }
   };
 
-  const handleLogout = () => {
-    router.push('/admin/login');
-  };
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -177,7 +175,9 @@ function SuperAdminContent() {
                     value={branchForm.initialPassword}
                     onChange={(e) => setBranchForm({ ...branchForm, initialPassword: e.target.value })}
                     required
-                    placeholder="Geçici şifre belirleyin"
+                    minLength={10}
+                    autoComplete="new-password"
+                    placeholder="En az 10 karakter"
                   />
                 </div>
                 {error && (
@@ -193,7 +193,7 @@ function SuperAdminContent() {
               </form>
             </DialogContent>
           </Dialog>
-          <Button variant="outline" onClick={handleLogout}>
+          <Button variant="outline" onClick={logout}>
             Çıkış Yap
           </Button>
         </div>

@@ -1,23 +1,26 @@
 'use client';
 
 import React, { useEffect, useState, Suspense } from 'react';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { useSearchParams } from 'next/navigation';
 import { QRCodeSVG } from 'qrcode.react';
 import { 
   getTablesByCafe, 
   createTableForCafe, 
   updateTableForCafe,
   softDeleteTableForCafe,
+  refreshTableToken,
   bulkDeleteTables,
   TableAdminSelect 
 } from '@/lib/db/services/tableService';
-import { getCafeById } from '@/lib/db/services/cafeService';
-import { createClient } from '@/lib/supabase/client';
-import { assignTableToken } from '@/lib/utils/qrToken';
+import { useBranchRealtime } from '@/hooks/useBranchRealtime';
+import { escapeHtml } from '@/lib/utils/html';
 import { 
   getTablesWithOccupancyByCafe,
-  getTableOpenOrdersByCafe,
-  updateOrderItemQuantity,
+  getOpenOrders,
+  setOrderItemQuantity,
+  TableWithOccupancy,
   OrderAdminSelect 
 } from '@/lib/db/services/orderService';
 import { Button } from '@/components/ui/button';
@@ -32,23 +35,25 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 export const dynamic = 'force-dynamic';
 
-type TableWithOccupancy = {
-  id: string;
-  table_number: string;
-  name: string | null;
-  capacity: number;
-  is_occupied: boolean;
-  open_order_count: number;
-  current_amount?: number;
-};
+const orderUrl = (table: TableAdminSelect) => `${window.location.origin}/order/${table.public_token}`;
+
+/** QR'ı tarayıcıda çizer; masanın gizli adresi dışarıdaki bir QR servisine gönderilmez. */
+function qrSvg(table: TableAdminSelect, size: number): string {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  flushSync(() => root.render(<QRCodeSVG value={orderUrl(table)} size={size} level="M" includeMargin />));
+  const svg = host.innerHTML;
+  root.unmount();
+  return svg;
+}
 
 function AdminTablesContent() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const branchId = searchParams.get('branch_id');
   const [tables, setTables] = useState<TableWithOccupancy[]>([]);
   const [allTables, setAllTables] = useState<TableAdminSelect[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingTable, setEditingTable] = useState<TableAdminSelect | null>(null);
   const [selectedTableOrders, setSelectedTableOrders] = useState<OrderAdminSelect[]>([]);
@@ -56,10 +61,6 @@ function AdminTablesContent() {
   const [selectedTable, setSelectedTable] = useState<TableWithOccupancy | null>(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [selectedTableForQr, setSelectedTableForQr] = useState<TableAdminSelect | null>(null);
-  const [qrToken, setQrToken] = useState<string | null>(null);
-  const [generatingToken, setGeneratingToken] = useState(false);
-  const [bulkQrModalOpen, setBulkQrModalOpen] = useState(false);
-  const [cafeSlug, setCafeSlug] = useState<string | null>(null);
   const [selectedTables, setSelectedTables] = useState<Set<string>>(new Set());
   const [isDeletingBulk, setIsDeletingBulk] = useState(false);
   
@@ -71,155 +72,32 @@ function AdminTablesContent() {
     is_active: true,
   });
 
-  const [resolvedBranchId, setResolvedBranchId] = useState<string | null>(null);
-
   const fetchData = React.useCallback(async () => {
-    setLoading(true);
-    const supabase = createClient();
-    let targetBranchId: string | null = branchId || null;
-    
-    // Try to get from auth session first
-    const { data: sessionData } = await supabase.auth.getSession();
-    if (sessionData?.session?.user) {
-      // Önce profili dene
-      let { data: profile } = await supabase.from('profiles').select('id').eq('id', sessionData.session.user.id).single();
-      if (profile) {
-        // Get branch memberships
-        const { data: memberships } = await supabase
-          .from('branch_memberships')
-          .select('branch_id, branches(slug)')
-          .eq('profile_id', profile.id)
-          .limit(1);
-
-        if (memberships && memberships.length > 0) {
-          targetBranchId = memberships[0].branch_id;
-          // @ts-ignore
-          setCafeSlug(memberships[0].branches?.slug || '');
-        }
-      }
-    }
-
-    // O da yoksa veritabanındaki EN ÜSTTEKİ ŞUBEYİ getir
-    if (!targetBranchId) {
-      const { data: anyBranch } = await supabase.from('branches').select('id, slug').limit(1);
-      if (anyBranch && anyBranch.length > 0) {
-        targetBranchId = anyBranch[0].id;
-        setCafeSlug(anyBranch[0].slug);
-      }
-    }
-    
-    if (!targetBranchId) {
+    if (!branchId) {
       setLoading(false);
       return;
     }
-
-    setResolvedBranchId(targetBranchId);
-    localStorage.setItem('current_branch_id', targetBranchId);
-    if (cafeSlug) {
-      localStorage.setItem('branchSlug', cafeSlug);
-    }
-    
     const [tablesResult, allTablesResult] = await Promise.all([
-      getTablesWithOccupancyByCafe(targetBranchId),
-      getTablesByCafe(targetBranchId),
+      getTablesWithOccupancyByCafe(branchId),
+      getTablesByCafe(branchId),
     ]);
-    
-    if (tablesResult.ok) {
-      // Fetch order amounts for occupied tables
-      const tablesWithAmounts = await Promise.all(
-        tablesResult.data.map(async (table: any) => {
-          if (table.is_occupied) {
-            const ordersResult = await getTableOpenOrdersByCafe(targetBranchId!, table.id);
-            if (ordersResult.ok && ordersResult.data.length > 0) {
-              const totalAmount = ordersResult.data.reduce((sum, order) => sum + order.final_amount, 0);
-              return { ...table, current_amount: totalAmount };
-            }
-          }
-          return table;
-        })
-      );
-      setTables(tablesWithAmounts);
-    }
-    
+    if (tablesResult.ok) setTables(tablesResult.data);
     if (allTablesResult.ok) {
-      setAllTables(allTablesResult.data);
+      setAllTables([...allTablesResult.data].sort((a, b) => a.table_number.localeCompare(b.table_number, 'tr', { numeric: true })));
     }
-    
+    setError(tablesResult.ok && allTablesResult.ok ? null : 'Masalar yüklenemedi, lütfen sayfayı yenileyin');
     setLoading(false);
-  }, [branchId, cafeSlug]);
+  }, [branchId]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
-
-  // Setup realtime subscriptions
-  useEffect(() => {
-    if (!resolvedBranchId) return;
-
-    const supabase = createClient();
-    
-    // Subscribe to orders for table occupancy updates
-    const ordersChannel = supabase
-      .channel(`orders-tables-${resolvedBranchId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'orders',
-          filter: `branch_id=eq.${resolvedBranchId}`,
-        },
-        (payload) => {
-          console.log('Order change (tables):', payload);
-          // Refresh tables with occupancy on order changes
-          getTablesWithOccupancyByCafe(resolvedBranchId).then(result => {
-            if (result.ok) {
-              const tablesWithAmounts = result.data.map(async (table) => {
-                if (table.is_occupied) {
-                  const ordersResult = await getTableOpenOrdersByCafe(resolvedBranchId, table.id);
-                  if (ordersResult.ok && ordersResult.data.length > 0) {
-                    const totalAmount = ordersResult.data.reduce((sum, order) => sum + order.final_amount, 0);
-                    return { ...table, current_amount: totalAmount };
-                  }
-                }
-                return table;
-              });
-              Promise.all(tablesWithAmounts).then(setTables);
-            }
-          });
-        }
-      )
-      .subscribe();
-
-    // Subscribe to service calls
-    const serviceCallsChannel = supabase
-      .channel(`service_calls-tables-${resolvedBranchId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'service_calls',
-          filter: `branch_id=eq.${resolvedBranchId}`,
-        },
-        (payload) => {
-          console.log('Service call change (tables):', payload);
-        }
-      )
-      .subscribe();
-
-    // Cleanup subscriptions on unmount
-    return () => {
-      ordersChannel.unsubscribe();
-      serviceCallsChannel.unsubscribe();
-    };
-  }, [resolvedBranchId]);
+  useBranchRealtime(branchId, ['orders'], fetchData);
 
   const handleTableSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    const targetBranchId = branchId || localStorage.getItem('current_branch_id');
-    if (!targetBranchId) {
+    if (!branchId) {
       alert("Kafe bilgisi bulunamadı");
       return;
     }
@@ -230,7 +108,7 @@ function AdminTablesContent() {
     }
 
     if (editingTable) {
-      const result = await updateTableForCafe(targetBranchId, editingTable.id, tableForm);
+      const result = await updateTableForCafe(branchId, editingTable.id, tableForm);
       if (result.ok) {
         setAllTables(allTables.map(t => t.id === editingTable.id ? result.data : t));
         alert("Masa güncellendi");
@@ -238,7 +116,7 @@ function AdminTablesContent() {
         alert(`Hata: ${result.error.message}`);
       }
     } else {
-      const result = await createTableForCafe(targetBranchId, tableForm);
+      const result = await createTableForCafe(branchId, tableForm);
       if (result.ok) {
         setAllTables([...allTables, result.data]);
         alert("Masa oluşturuldu");
@@ -251,16 +129,11 @@ function AdminTablesContent() {
     setEditingTable(null);
     setTableForm({ table_number: '', name: '', capacity: 4, location: 'indoor', is_active: true });
     
-    // Refresh tables with occupancy
-    const tablesResult = await getTablesWithOccupancyByCafe(targetBranchId);
-    if (tablesResult.ok) {
-      setTables(tablesResult.data);
-    }
+    fetchData();
   };
 
   const handleBulkDeleteTables = async () => {
-    const targetBranchId = branchId || localStorage.getItem('current_branch_id');
-    if (!targetBranchId) {
+    if (!branchId) {
       alert("Kafe ID bulunamadı");
       return;
     }
@@ -279,7 +152,7 @@ function AdminTablesContent() {
     setAllTables(allTables.filter(t => !selectedTables.has(t.id)));
     setSelectedTables(new Set());
 
-    const result = await bulkDeleteTables(targetBranchId, selectedIdsArray);
+    const result = await bulkDeleteTables(branchId, selectedIdsArray);
     if (!result.ok) {
       alert(result.error.message);
       // Revert optimistic update on error
@@ -308,35 +181,36 @@ function AdminTablesContent() {
   };
 
   const handleToggleOccupancy = async (table: TableWithOccupancy) => {
-    const targetBranchId = branchId || localStorage.getItem('current_branch_id');
-    if (!targetBranchId) {
+    if (!branchId) {
       alert("Kafe bilgisi bulunamadı");
       return;
     }
 
+    if (table.open_order_count > 0) {
+      alert('Bu masada açık sipariş var. Hesap kapanınca masa kendiliğinden boşalır.');
+      return;
+    }
     const newOccupiedStatus = !table.is_occupied;
     
-    const result = await updateTableForCafe(targetBranchId, table.id, {
+    const result = await updateTableForCafe(branchId, table.id, {
       is_occupied: newOccupiedStatus
     });
 
     if (result.ok) {
-      setTables(tables.map(t => t.id === table.id ? { ...t, is_occupied: newOccupiedStatus } : t));
-      alert(newOccupiedStatus ? 'Masa dolu olarak işaretlendi' : 'Masa boş olarak işaretlendi');
+      fetchData();
     } else {
       alert(`Hata: ${result.error.message}`);
     }
   };
 
   const handleDeleteTable = async (tableId: string) => {
-    const targetBranchId = branchId || localStorage.getItem('current_branch_id');
-    if (!targetBranchId) return;
+    if (!branchId) return;
     
     if (!confirm("Bu masayı silmek istediğinize emin misiniz?")) {
       return;
     }
 
-    const result = await softDeleteTableForCafe(targetBranchId, tableId);
+    const result = await softDeleteTableForCafe(branchId, tableId);
     if (result.ok) {
       setAllTables(allTables.filter(t => t.id !== tableId));
       setTables(tables.filter(t => t.id !== tableId));
@@ -347,57 +221,47 @@ function AdminTablesContent() {
   };
 
   const handleTableClick = async (table: TableWithOccupancy) => {
-    const targetBranchId = branchId || localStorage.getItem('current_branch_id');
-    if (!targetBranchId) return;
+    if (!branchId) return;
     
     setSelectedTable(table);
-    const ordersResult = await getTableOpenOrdersByCafe(targetBranchId, table.id);
+    const ordersResult = await getOpenOrders(branchId);
     if (ordersResult.ok) {
-      setSelectedTableOrders(ordersResult.data);
+      setSelectedTableOrders(ordersResult.data.filter(order => order.table_id === table.id));
       setOrderModalOpen(true);
-    }
-  };
-
-  const handleReduceOrderItem = async (orderId: string, productId: string, currentQuantity: number) => {
-    const targetBranchId = branchId || localStorage.getItem('current_branch_id');
-    if (!targetBranchId) return;
-    
-    if (currentQuantity <= 1) {
-      if (!confirm('Bu ürünü siparişten kaldırmak istediğinizden emin misiniz?')) return;
-    }
-    
-    const newQuantity = currentQuantity - 1;
-    const result = await updateOrderItemQuantity(orderId, productId, newQuantity);
-    
-    if (result.ok) {
-      // Refresh orders
-      if (selectedTable) {
-        const ordersResult = await getTableOpenOrdersByCafe(targetBranchId, selectedTable.id);
-        if (ordersResult.ok) {
-          setSelectedTableOrders(ordersResult.data);
-        }
-      }
-      alert('Sipariş güncellendi');
     } else {
-      alert(`Hata: ${result.error.message}`);
+      alert(ordersResult.error.message);
     }
   };
 
-  const generateQrUrl = (publicToken: string) => {
-    // Use window.location.origin for dynamic domain detection in all environments
-    const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    return `${baseUrl}/order/${publicToken}`;
+  const handleReduceOrderItem = async (itemId: string, currentQuantity: number) => {
+    if (!selectedTable) return;
+    if (currentQuantity <= 1 && !confirm('Bu ürünü siparişten kaldırmak istediğinizden emin misiniz?')) return;
+
+    const result = await setOrderItemQuantity(itemId, currentQuantity - 1);
+    if (!result.ok) alert(result.error.message);
+    await handleTableClick(selectedTable);
+    fetchData();
+  };
+
+  /** QR başka yere sızdıysa yeni adres üretir; eski QR o anda geçersiz olur. */
+  const handleRefreshQr = async () => {
+    if (!branchId || !selectedTableForQr) return;
+    if (!confirm('Masanın eski QR kodu çalışmaz olacak ve yenisini yazdırmanız gerekecek. Devam edilsin mi?')) return;
+    const result = await refreshTableToken(branchId, selectedTableForQr.id);
+    if (!result.ok) {
+      alert(result.error.message);
+      return;
+    }
+    setSelectedTableForQr({ ...selectedTableForQr, public_token: result.data });
+    fetchData();
   };
 
   const handleQrPrint = async (table: TableAdminSelect) => {
-    const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-    const qrUrl = `${baseUrl}/order/${table.public_token}`;
-    
     const printContent = `
       <div style="text-align: center; font-family: Arial, sans-serif; padding: 20px; width: 300px; margin: 0 auto;">
-        <h2 style="margin: 0 0 20px 0; font-size: 24px;">${table.name || table.table_number}</h2>
+        <h2 style="margin: 0 0 20px 0; font-size: 24px;">${escapeHtml(table.name || `Masa ${table.table_number}`)}</h2>
         <div style="margin: 20px 0;">
-          <img src="https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrUrl)}" alt="QR Code" style="width: 200px; height: 200px;" />
+          ${qrSvg(table, 200)}
         </div>
         <p style="margin: 0; font-size: 14px; color: #666;">QR kodu tarayarak menüyü görüntüleyin</p>
       </div>
@@ -408,7 +272,7 @@ function AdminTablesContent() {
       printWindow.document.write(`
         <html>
           <head>
-            <title>QR Kod - ${table.name || table.table_number}</title>
+            <title>QR Kod - ${escapeHtml(table.name || table.table_number)}</title>
             <style>
               body { margin: 0; padding: 20px; }
               @media print {
@@ -430,19 +294,16 @@ function AdminTablesContent() {
       return;
     }
 
-    const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-
     const printContent = `
       <div style="font-family: Arial, sans-serif; padding: 20px;">
         <h1 style="text-align: center; margin-bottom: 30px;">Tüm Masaların QR Kodları</h1>
         <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 30px;">
           ${allTables.map(table => {
-            const qrUrl = `${baseUrl}/order/${table.public_token}`;
             return `
               <div style="text-align: center; border: 1px solid #ddd; padding: 20px; border-radius: 8px; page-break-inside: avoid;">
-                <h3 style="margin: 0 0 15px 0; font-size: 18px;">${table.name || table.table_number}</h3>
+                <h3 style="margin: 0 0 15px 0; font-size: 18px;">${escapeHtml(table.name || `Masa ${table.table_number}`)}</h3>
                 <div style="margin: 15px 0;">
-                  <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(qrUrl)}" alt="QR Code" style="width: 150px; height: 150px;" />
+                  ${qrSvg(table, 150)}
                 </div>
                 <p style="margin: 0; font-size: 12px; color: #666;">Kapasite: ${table.capacity} kişi</p>
               </div>
@@ -487,15 +348,14 @@ function AdminTablesContent() {
     setDialogOpen(true);
   };
 
-  const targetBranchId = branchId || localStorage.getItem('current_branch_id');
-  if (!targetBranchId) {
+  if (!branchId) {
     return (
       <div className="container mx-auto px-4 py-8">
         <Card className="max-w-md mx-auto">
           <CardContent className="pt-12 text-center">
             <div className="text-6xl mb-4">⚠️</div>
             <h3 className="text-xl font-semibold mb-2">Kafe Bilgisi Bulunamadı</h3>
-            <p className="text-muted-foreground">Lütfen geçerli bir kafe ID'si ile admin paneline erişin.</p>
+            <p className="text-muted-foreground">Lütfen geçerli bir kafe ID&apos;si ile admin paneline erişin.</p>
           </CardContent>
         </Card>
       </div>
@@ -529,7 +389,7 @@ function AdminTablesContent() {
 
   return (
     <div className="space-y-6" style={{ overflowX: 'hidden' }}>
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold">Masa Yönetimi</h1>
           <p className="text-muted-foreground">Toplam {tables.length} masa • {occupiedCount} dolu • {emptyCount} boş</p>
@@ -618,6 +478,8 @@ function AdminTablesContent() {
         </div>
       </div>
 
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+
       {/* Live Table Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {tables.map((table) => (
@@ -645,7 +507,7 @@ function AdminTablesContent() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {table.is_occupied && table.current_amount ? (
+              {table.open_order_count > 0 ? (
                 <div className="space-y-2">
                   <div className="flex justify-between items-center">
                     <span className="text-sm text-muted-foreground">Aktif Siparişler:</span>
@@ -658,12 +520,11 @@ function AdminTablesContent() {
                 </div>
               ) : (
                 <div className="text-center py-4">
-                  <div className="text-4xl mb-2">✓</div>
-                  <p className="text-sm text-muted-foreground">Müsait</p>
+                  <p className="text-sm text-muted-foreground">{table.is_occupied ? 'Dolu işaretlendi, sipariş yok' : 'Müsait'}</p>
                 </div>
               )}
               <Button
-                onClick={() => handleToggleOccupancy(table)}
+                onClick={(e) => { e.stopPropagation(); handleToggleOccupancy(table); }}
                 variant="outline"
                 size="sm"
                 className="w-full mt-4"
@@ -746,24 +607,9 @@ function AdminTablesContent() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={async () => {
+                        onClick={() => {
                           setSelectedTableForQr(table);
-                          setQrToken(null);
                           setQrModalOpen(true);
-                          
-                          // Generate or get existing token
-                          if (table.qr_token) {
-                            setQrToken(table.qr_token);
-                          } else {
-                            setGeneratingToken(true);
-                            const result = await assignTableToken(table.id);
-                            setGeneratingToken(false);
-                            if (result.success && result.token) {
-                              setQrToken(result.token);
-                              // Refresh tables to get updated token
-                              fetchData();
-                            }
-                          }
                         }}
                         className="gap-1"
                       >
@@ -819,7 +665,7 @@ function AdminTablesContent() {
                 <CardContent>
                   <div className="space-y-2 mb-4">
                     {order.items && order.items.map((item, index) => (
-                      <div key={index} className="flex justify-between items-center text-sm p-2 bg-muted rounded">
+                      <div key={index} className="flex justify-between items-center text-sm p-2 bg-background rounded">
                         <div className="flex items-center gap-2">
                           <span className="font-medium">{item.quantity}x {item.product_name}</span>
                         </div>
@@ -828,8 +674,9 @@ function AdminTablesContent() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => handleReduceOrderItem(order.id, item.product_id, item.quantity)}
-                            className="h-6 w-6 p-0"
+                            onClick={() => handleReduceOrderItem(item.id, item.quantity)}
+                            aria-label={`${item.product_name} azalt`}
+                            className="h-9 w-9 p-0"
                           >
                             -
                           </Button>
@@ -870,41 +717,14 @@ function AdminTablesContent() {
           </DialogHeader>
           {selectedTableForQr ? (
             <div className="flex flex-col items-center gap-4">
-              {generatingToken ? (
-                <div className="text-center py-8">
-                  <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-gray-900 mx-auto mb-4"></div>
-                  <p className="text-sm text-muted-foreground">Token oluşturuluyor...</p>
-                </div>
-              ) : qrToken ? (
-                <>
-                  <div className="bg-white p-4 rounded-lg border">
-                    <QRCodeSVG
-                      value={`${typeof window !== 'undefined' ? window.location.origin : ''}/table/${qrToken}`}
-                      size={200}
-                      level="H"
-                      includeMargin={true}
-                    />
-                  </div>
-                  <div className="text-center">
-                    <p className="text-sm text-muted-foreground mb-2">
-                      Token: <code className="bg-gray-100 px-2 py-1 rounded">{qrToken}</code>
-                    </p>
-                    <p className="text-xs text-muted-foreground mb-1">
-                      Masa: {selectedTableForQr.name || selectedTableForQr.table_number}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Kapasite: {selectedTableForQr.capacity} kişi
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <div className="text-center py-8">
-                  <p className="text-sm text-muted-foreground">Token yüklenemedi</p>
-                </div>
-              )}
+              <div className="bg-white p-4 rounded-lg border">
+                <QRCodeSVG value={orderUrl(selectedTableForQr)} size={200} level="M" includeMargin />
+              </div>
+              <a href={orderUrl(selectedTableForQr)} target="_blank" rel="noreferrer" className="text-sm underline">Müşteri sayfasını aç</a>
             </div>
           ) : null}
-          <DialogFooter>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={handleRefreshQr}>QR kodu yenile</Button>
             <Button
               onClick={() => selectedTableForQr && handleQrPrint(selectedTableForQr)}
               className="gap-2"
@@ -916,47 +736,6 @@ function AdminTablesContent() {
       </Dialog>
     </div>
   );
-
-  {/* Sticky Bottom Navigation for Mobile */}
-  <div className="fixed bottom-0 left-0 right-0 bg-white border-t shadow-lg md:hidden z-50">
-    <div className="flex justify-around py-3">
-      <button
-        onClick={() => router.push(`/admin/orders?branch_id=${targetBranchId}`)}
-        className="flex flex-col items-center gap-1 text-sm"
-      >
-        <span className="text-xl">📋</span>
-        <span>Siparişler</span>
-      </button>
-      <button
-        onClick={() => router.push(`/admin/tables?branch_id=${targetBranchId}`)}
-        className="flex flex-col items-center gap-1 text-sm text-primary"
-      >
-        <span className="text-xl">🪑</span>
-        <span>Masalar</span>
-      </button>
-      <button
-        onClick={() => router.push(`/admin/kitchen?branch_id=${targetBranchId}`)}
-        className="flex flex-col items-center gap-1 text-sm"
-      >
-        <span className="text-xl">🍳</span>
-        <span>Mutfak</span>
-      </button>
-      <button
-        onClick={() => router.push(`/admin/bar?branch_id=${targetBranchId}`)}
-        className="flex flex-col items-center gap-1 text-sm"
-      >
-        <span className="text-xl">🍺</span>
-        <span>Bar</span>
-      </button>
-      <button
-        onClick={() => router.push(`/admin/analytics?branch_id=${targetBranchId}`)}
-        className="flex flex-col items-center gap-1 text-sm"
-      >
-        <span className="text-xl">📊</span>
-        <span>Analitik</span>
-      </button>
-    </div>
-  </div>
 }
 
 export default function AdminTablesPage() {

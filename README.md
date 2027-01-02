@@ -40,11 +40,11 @@ Customer / Staff
  Tenant-isolated data
 ```
 
-Her işletmenin verisi `cafe_id` üzerinden ayrıştırılır. RLS politikaları cross-tenant erişimi sınırlandırmak için temel güvenlik katmanıdır.
+Her işletmenin verisi `branch_id` üzerinden ayrıştırılır. Personel yalnız üyesi olduğu şubeyi görür (RLS). Müşteri tablolara hiç erişemez; masanın gizli QR anahtarını isteyen veritabanı fonksiyonlarını çağırır (`get_public_menu`, `place_order`, `get_order_status`, `request_service`, `submit_review`).
 
 ## 🛠️ Tech Stack
 
-Next.js 14 · TypeScript · React · TailwindCSS · Supabase · PostgreSQL · Zod · Zustand/React Query · Radix UI · Framer Motion · Lucide · qrcode.react · XLSX
+Next.js 15 · TypeScript · React · TailwindCSS · Supabase · PostgreSQL · Zod · Radix UI · Framer Motion · Lucide · qrcode.react · XLSX
 
 ## 🚀 Kurulum
 
@@ -52,11 +52,28 @@ Next.js 14 · TypeScript · React · TailwindCSS · Supabase · PostgreSQL · Zo
 git clone https://github.com/swaxforce/ordexa.git
 cd ordexa
 npm install
-cp .env.local.example .env.local
+cp .env.example .env.local
 npm run dev
 ```
 
 Supabase değerlerini `.env.local` içinde tanımlayın. Gerçek secret/API key değerlerini Git'e göndermeyin.
+
+### Veritabanı
+
+`supabase/migrations` altındaki dosyaları sırayla çalıştırın. İlk platform yöneticisi için Supabase panelinden (Authentication > Users) bir kullanıcı açın, sonra SQL Editor'de:
+
+```sql
+update profiles set is_platform_admin = true where email = 'sizin@adresiniz';
+```
+
+Bu hesapla `/admin/login` üzerinden girince kafeleri süper panelden ekleyebilirsiniz. Kafeler e-posta yerine kullanıcı adıyla girer.
+
+### Testler
+
+```bash
+npm test          # hesaplama ve metin işlevleri
+npm run test:db   # yetki kuralları; yerel PostgreSQL ister, canlıya bağlanmaz
+```
 
 ## 📁 Yapı
 
@@ -67,13 +84,13 @@ ordexa/
 ├── docs/architecture.svg
 ├── docs/order-flow.svg
 ├── public/
-├── .env.local.example
+├── .env.example
 └── README.md
 ```
 
 ## 🔐 Güvenlik
 
-Production öncesinde RLS, authentication, authorization ve multi-tenant izolasyon testleri yapılmalıdır. Public repository'ye credential commit edilmemelidir.
+Yetki kuralları her değişiklikte `supabase/tests` ile denenir. Yeni tablo eklerken RLS'i açın, `anon` yetkisini kaldırın ve teste ekleyin. Public repository'ye credential commit edilmemelidir.
 
 ## 🚧 Durum
 

@@ -661,7 +661,7 @@ DECLARE
     v_order_count INTEGER;
 BEGIN
     -- Validate table token and get table info
-    SELECT t.*, b.organization_id INTO v_table, NULL
+    SELECT t.* INTO v_table
     FROM tables t
     JOIN branches b ON b.id = t.branch_id
     WHERE t.public_token = p_table_token AND t.is_active = true AND b.is_active = true;
@@ -753,9 +753,6 @@ BEGIN
     DELETE FROM organization_memberships;
     DELETE FROM branches;
     DELETE FROM organizations;
-    
-    -- Reset profiles (remove cafe_id references if any)
-    UPDATE profiles SET cafe_id = NULL WHERE cafe_id IS NOT NULL;
     
     RETURN jsonb_build_object('success', true, 'message', 'Database cleaned completely');
 END;

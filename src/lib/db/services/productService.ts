@@ -12,12 +12,6 @@ const ProductIdSchema = z.string().min(1, 'Product ID is required');
 // Product type from database
 type ProductRow = Database['public']['Tables']['products']['Row'];
 
-// Selected fields for public views
-export type ProductPublicSelect = Pick<
-  ProductRow,
-  'id' | 'name' | 'description' | 'price' | 'image_url' | 'category_id' | 'is_available' | 'is_featured'
->;
-
 // Product admin select type
 export type ProductAdminSelect = Pick<
   ProductRow,
@@ -57,40 +51,6 @@ export interface UpdateProductInput {
   department?: string | null;
   stock_quantity?: number;
   min_stock_threshold?: number;
-}
-
-/**
- * Get active products for a specific branch (public menu view)
- */
-export async function getPublicProductsByCafe(branchId: string, categoryId: string | null = null): Promise<ServiceResult<ProductPublicSelect[]>> {
-  const validationResult = BranchIdSchema.safeParse(branchId);
-  if (!validationResult.success) {
-    return {
-      ok: false,
-      error: { code: 'VALIDATION_ERROR', message: 'Invalid branch ID format', details: validationResult.error.errors }
-    };
-  }
-
-  try {
-    const supabase = createClient();
-    let query = supabase
-      .from('products')
-      .select('id, name, description, price, image_url, category_id, is_available, is_featured')
-      .eq('branch_id', branchId)
-      .eq('is_available', true);
-
-    if (categoryId) {
-      query = query.eq('category_id', categoryId);
-    }
-
-    const data = await executeQuery<ProductPublicSelect[]>(query.order('sort_order', { ascending: true }));
-    return { ok: true, data: data || [] };
-  } catch (error) {
-    return {
-      ok: false,
-      error: { code: 'DATABASE_ERROR', message: error instanceof Error ? error.message : 'Failed to fetch products' }
-    };
-  }
 }
 
 /**
@@ -134,39 +94,6 @@ export async function getProductsByCafe(branchId: string): Promise<ServiceResult
 }
 
 /**
- * Get single public product by ID
- */
-export async function getPublicProductByIdForCafe(branchId: string, productId: string): Promise<ServiceResult<ProductPublicSelect>> {
-  const branchIdValidation = BranchIdSchema.safeParse(branchId);
-  const productIdValidation = ProductIdSchema.safeParse(productId);
-  
-  if (!branchIdValidation.success || !productIdValidation.success) {
-    return { ok: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid identifiers' } };
-  }
-
-  try {
-    const supabase = createClient();
-
-    const data = await executeQuery<ProductPublicSelect>(
-      supabase
-        .from('products')
-        .select('id, name, description, price, image_url, category_id, is_available, is_featured')
-        .eq('branch_id', branchId)
-        .eq('id', productId)
-        .eq('is_available', true)
-        .single()
-    );
-
-    return { ok: true, data };
-  } catch (error) {
-    return {
-      ok: false,
-      error: { code: 'DATABASE_ERROR', message: error instanceof Error ? error.message : 'Failed to fetch product' }
-    };
-  }
-}
-
-/**
  * Create a new product
  */
 export async function createProduct(input: CreateProductInput): Promise<ServiceResult<ProductAdminSelect>> {
@@ -203,7 +130,7 @@ export async function createProduct(input: CreateProductInput): Promise<ServiceR
           is_available: input.is_available ?? true,
           is_featured: input.is_featured ?? false,
           sort_order: input.sort_order ?? 0,
-          stock: input.stock !== undefined ? input.stock : 0,
+          stock: input.stock ?? null,
           icon: input.icon || '🍽️',
           department: input.department || 'kitchen',
           stock_quantity: input.stock_quantity || 0,
@@ -242,6 +169,7 @@ export async function updateProduct(branchId: string, productId: string, input: 
       supabase
         .from('products')
         .update(input)
+        .eq('branch_id', branchId)
         .eq('id', productId)
         .select('id, name, description, price, image_url, category_id, is_available, is_featured, sort_order, created_at, updated_at, icon, stock, department, stock_quantity, min_stock_threshold')
         .single()

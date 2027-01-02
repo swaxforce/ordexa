@@ -3,13 +3,13 @@
 import React, { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { getProductsByCafe } from '@/lib/db/services/productService';
-import { getOrdersByCafe, getMonthlyRevenueByCafe } from '@/lib/db/services/orderService';
+import { getClosedOrders, getMonthlyRevenueByCafe } from '@/lib/db/services/orderService';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { createClient } from '@/lib/supabase/client';
+import { useBranchRealtime } from '@/hooks/useBranchRealtime';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +19,8 @@ interface ProductSales {
   totalQuantity: number;
   totalAmount: number;
   department: string;
-  stockQuantity: number;
+  /** null: bu ürünün stoğu takip edilmiyor */
+  stockQuantity: number | null;
   minStockThreshold: number;
   icon: string;
 }
@@ -47,13 +48,11 @@ function AnalyticsContent() {
       return;
     }
 
-    setLoading(true);
-    setError(null); // Reset error state
-      
+    setError(null);
     try {
       const [productsResult, ordersResult, revenueResult] = await Promise.all([
         getProductsByCafe(branchId),
-        getOrdersByCafe(branchId),
+        getClosedOrders(branchId, { limit: 1000 }),
         getMonthlyRevenueByCafe(branchId, 12),
       ]);
       
@@ -70,9 +69,7 @@ function AnalyticsContent() {
       }
 
       const products = productsResult.data;
-      const orders = ordersResult.data.filter((order: any) => 
-        order.status === 'completed' || order.status === 'cancelled'
-      );
+      const orders = ordersResult.data.filter((order) => order.status === 'completed');
 
       // Calculate product sales
       const productSalesMap = new Map<string, ProductSales>();
@@ -84,7 +81,7 @@ function AnalyticsContent() {
           totalQuantity: 0,
           totalAmount: 0,
           department: product.department || 'kitchen',
-          stockQuantity: product.stock_quantity || 0,
+          stockQuantity: product.stock,
           minStockThreshold: product.min_stock_threshold || 10,
           icon: product.icon || '🍽️',
         });
@@ -108,7 +105,7 @@ function AnalyticsContent() {
       const sortedByQuantity = [...allSales].sort((a, b) => b.totalQuantity - a.totalQuantity);
       
       // Top 10 selling
-      const topSelling = sortedByQuantity.slice(0, 10);
+      const topSelling = sortedByQuantity.filter(p => p.totalQuantity > 0).slice(0, 10);
       
       // Bottom 10 selling (with at least 1 sale)
       const leastSelling = sortedByQuantity
@@ -117,11 +114,11 @@ function AnalyticsContent() {
         .slice(0, 10);
       
       // Low stock
-      const lowStock = allSales.filter(p => p.stockQuantity <= p.minStockThreshold);
+      const lowStock = allSales.filter(p => p.stockQuantity !== null && p.stockQuantity <= p.minStockThreshold);
       
       // Recommendations (high selling but low stock)
       const recommendations = allSales.filter(p => 
-        p.totalQuantity > 0 && p.stockQuantity <= p.minStockThreshold * 2
+        p.totalQuantity > 0 && p.stockQuantity !== null && p.stockQuantity <= p.minStockThreshold * 2
       ).sort((a, b) => b.totalQuantity - a.totalQuantity).slice(0, 10);
 
       setAnalytics({
@@ -141,35 +138,7 @@ function AnalyticsContent() {
     fetchData();
   }, [branchId]);
 
-  // Setup realtime subscription for stock updates
-  useEffect(() => {
-    if (branchId) {
-      const supabase = createClient();
-      
-      const productsChannel = supabase
-        .channel('products-analytics')
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'products',
-            filter: `branch_id=eq.${branchId}`,
-          },
-          async (payload) => {
-            console.log('Product stock change detected:', payload);
-            // Force fresh data fetch by calling fetchData directly
-            // This ensures no cache issues and gets latest data from Supabase
-            await fetchData();
-          }
-        )
-        .subscribe();
-
-      return () => {
-        productsChannel.unsubscribe();
-      };
-    }
-  }, [branchId]);
+  useBranchRealtime(branchId, ['products'], () => fetchData());
 
   if (loading) {
     return (
